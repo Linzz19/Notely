@@ -71,10 +71,10 @@ export const GuideModal: React.FC<GuideModalProps> = ({ onClose }) => {
 
               <div className="p-3.5 rounded-md bg-[var(--surface-subtle)] border border-[var(--surface-border)] space-y-1.5">
                 <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  Right-Click &amp; Multi-Select Templates
+                  Pin, Right-Click &amp; Multi-Select Templates
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Right-click any template (or use <strong>Select</strong>, <kbd className="font-mono text-[11px] px-1 py-0.5 rounded bg-[var(--surface-frame)] border border-[var(--surface-border)]">Ctrl+Click</kbd>, or <kbd className="font-mono text-[11px] px-1 py-0.5 rounded bg-[var(--surface-frame)] border border-[var(--surface-border)]">Shift+Click</kbd>) to assign multiple templates to a category, move them to another tab, add tags, duplicate, or delete in bulk.
+                  Click the <strong>Pin</strong> icon on any template row or editor toolbar to keep your go-to templates at the top of the list (and filter them anytime from <strong>Pinned</strong> in the sidebar). Right-click or use <strong>Select</strong>, <kbd className="font-mono text-[11px] px-1 py-0.5 rounded bg-[var(--surface-frame)] border border-[var(--surface-border)]">Ctrl+Click</kbd>, or <kbd className="font-mono text-[11px] px-1 py-0.5 rounded bg-[var(--surface-frame)] border border-[var(--surface-border)]">Shift+Click</kbd> to pin, categorize, move, tag, duplicate, or delete in bulk.
                 </p>
               </div>
             </div>

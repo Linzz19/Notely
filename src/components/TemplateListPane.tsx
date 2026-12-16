@@ -6,6 +6,8 @@ import {
   Copy,
   FileText,
   Folder,
+  Pin,
+  PinOff,
   Plus,
   Search,
   Square,
@@ -42,6 +44,8 @@ interface TemplateListPaneProps {
   onCopyTemplateWithFormat: (template: SnippetTemplate, format: CopyFormat) => void;
   onEditTemplate: (templateId: string) => void;
   onCreateTemplate: () => void;
+  onTogglePinTemplate: (templateId: string) => void;
+  onSetTemplatesPinned: (templateIds: string[], pinned: boolean) => void;
   onAssignTemplatesCategory: (templateIds: string[], categoryId: string) => void;
   onCreateCategoryAndAssign: (templateIds: string[], categoryName: string) => void;
   onMoveTemplatesToTab: (templateIds: string[], targetTabId: string) => void;
@@ -77,6 +81,8 @@ export const TemplateListPane: React.FC<TemplateListPaneProps> = ({
   onCopyTemplateWithFormat,
   onEditTemplate,
   onCreateTemplate,
+  onTogglePinTemplate,
+  onSetTemplatesPinned,
   onAssignTemplatesCategory,
   onCreateCategoryAndAssign,
   onMoveTemplatesToTab,
@@ -422,6 +428,39 @@ export const TemplateListPane: React.FC<TemplateListPaneProps> = ({
                 </select>
               </div>
 
+              {(() => {
+                const allSelectedPinned =
+                  selectedIdsArray.length > 0 &&
+                  selectedIdsArray.every((id) => Boolean(templateById.get(id)?.isPinned));
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSetTemplatesPinned(selectedIdsArray, !allSelectedPinned);
+                      exitSelectionMode();
+                    }}
+                    title={
+                      allSelectedPinned
+                        ? `Unpin ${multiSelectedIds.size} selected template(s)`
+                        : `Pin ${multiSelectedIds.size} selected template(s)`
+                    }
+                    className="h-7 px-2 rounded-md border border-[var(--surface-border)] bg-[var(--surface-panel)] text-slate-700 dark:text-slate-200 hover:bg-[var(--surface-hover)] hover:text-[var(--accent)] text-[11.5px] font-medium inline-flex items-center gap-1 shrink-0 transition-colors"
+                  >
+                    {allSelectedPinned ? (
+                      <>
+                        <PinOff className="w-3 h-3" />
+                        <span>Unpin</span>
+                      </>
+                    ) : (
+                      <>
+                        <Pin className="w-3 h-3" />
+                        <span>Pin</span>
+                      </>
+                    )}
+                  </button>
+                );
+              })()}
+
               {confirmingBulkDelete ? (
                 <div className="flex items-center gap-1 shrink-0">
                   <button
@@ -525,6 +564,8 @@ export const TemplateListPane: React.FC<TemplateListPaneProps> = ({
                   }
                 }}
                 className={`group relative px-3.5 py-3 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] ${
+                  tpl.isPinned ? 'border-l-2 border-l-[var(--accent)] pl-3' : ''
+                } ${
                   isMultiChecked
                     ? 'bg-[var(--accent-soft-strong)]'
                     : isSelected
@@ -569,35 +610,63 @@ export const TemplateListPane: React.FC<TemplateListPaneProps> = ({
                       </h3>
 
                       {!showBulkBar && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onQuickCopyTemplate(tpl);
-                          }}
-                          title={
-                            vars.length > 0
-                              ? 'Fill variables & copy'
-                              : 'Copy formatted template'
-                          }
-                          className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                            isCopied
-                              ? 'bg-emerald-600 text-white'
-                              : 'bg-[var(--surface-subtle)] border border-[var(--surface-border)] text-slate-700 dark:text-slate-200 hover:bg-[var(--accent)] hover:border-[var(--accent)] hover:text-[var(--accent-fg)]'
-                          }`}
-                        >
-                          {isCopied ? (
-                            <>
-                              <Check className="w-3 h-3" />
-                              <span>Copied</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3 h-3" />
-                              <span>{vars.length > 0 ? 'Fill' : 'Copy'}</span>
-                            </>
-                          )}
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onTogglePinTemplate(tpl.id);
+                            }}
+                            title={tpl.isPinned ? 'Unpin template' : 'Pin to top'}
+                            aria-label={
+                              tpl.isPinned
+                                ? `Unpin ${tpl.title || 'template'}`
+                                : `Pin ${tpl.title || 'template'} to top`
+                            }
+                            aria-pressed={Boolean(tpl.isPinned)}
+                            className={`p-1 rounded transition-all shrink-0 ${
+                              tpl.isPinned
+                                ? 'text-[var(--accent)] hover:bg-[var(--accent-soft)]'
+                                : 'text-slate-400 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[var(--accent)] hover:bg-[var(--surface-subtle)]'
+                            }`}
+                          >
+                            <Pin
+                              className={`w-3.5 h-3.5 ${
+                                tpl.isPinned ? 'fill-current rotate-45' : ''
+                              }`}
+                            />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onQuickCopyTemplate(tpl);
+                            }}
+                            title={
+                              vars.length > 0
+                                ? 'Fill variables & copy'
+                                : 'Copy formatted template'
+                            }
+                            className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                              isCopied
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-[var(--surface-subtle)] border border-[var(--surface-border)] text-slate-700 dark:text-slate-200 hover:bg-[var(--accent)] hover:border-[var(--accent)] hover:text-[var(--accent-fg)]'
+                            }`}
+                          >
+                            {isCopied ? (
+                              <>
+                                <Check className="w-3 h-3" />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>{vars.length > 0 ? 'Fill' : 'Copy'}</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
                       )}
                     </div>
 
@@ -662,6 +731,10 @@ export const TemplateListPane: React.FC<TemplateListPaneProps> = ({
           onClose={() => setContextMenu(null)}
           onCopyTemplate={onCopyTemplateWithFormat}
           onEditTemplate={onEditTemplate}
+          onSetPinned={(ids, pinned) => {
+            onSetTemplatesPinned(ids, pinned);
+            if (ids.length > 1) exitSelectionMode();
+          }}
           onAssignCategory={(ids, categoryId) => {
             onAssignTemplatesCategory(ids, categoryId);
             if (ids.length > 1) exitSelectionMode();

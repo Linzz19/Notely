@@ -172,6 +172,7 @@ function sanitizeTemplateForCloud(tpl: SnippetTemplate) {
     title: truncateUtf8Bytes(String(tpl.title || '').slice(0, MAX_TITLE_LEN), 700),
     content: truncateUtf8Bytes(String(tpl.content || '').slice(0, MAX_CONTENT_LEN), 88000),
     tags: sanitizeTags(tpl.tags).map((t) => truncateUtf8Bytes(t, 160)),
+    isPinned: Boolean(tpl.isPinned),
     usageCount: clampNumber(tpl.usageCount, 0, MAX_USAGE),
     lastCopiedAt: tpl.lastCopiedAt ? String(tpl.lastCopiedAt).slice(0, 40) : '',
   };
@@ -231,6 +232,7 @@ function parseTemplateDoc(
     title,
     content,
     tags,
+    isPinned: data.isPinned === true,
     usageCount: typeof data.usageCount === 'number' ? data.usageCount : 0,
     createdAt: timestampToIso(data.createdAt),
     updatedAt: timestampToIso(data.updatedAt),
@@ -518,6 +520,7 @@ export async function syncWorkspaceDiffToCloud(
             title: clean.title,
             content: clean.content,
             tags: clean.tags,
+            isPinned: clean.isPinned,
             usageCount: clean.usageCount,
             lastCopiedAt: clean.lastCopiedAt,
             createdAt: serverTimestamp(),
@@ -536,11 +539,13 @@ export async function syncWorkspaceDiffToCloud(
         prevTpl.content !== clean.content ||
         prevTagsStr !== nextTagsStr;
 
+      const pinChanged = Boolean(prevTpl.isPinned) !== clean.isPinned;
+
       const usageChanged =
         prevTpl.usageCount !== clean.usageCount ||
         prevLastCopied !== clean.lastCopiedAt;
 
-      if (contentOrMetaChanged && usageChanged) {
+      if ((contentOrMetaChanged || pinChanged) && usageChanged) {
         operations.push({
           run: (batch) =>
             batch.update(tplRef, {
@@ -549,6 +554,7 @@ export async function syncWorkspaceDiffToCloud(
               title: clean.title,
               content: clean.content,
               tags: clean.tags,
+              isPinned: clean.isPinned,
               usageCount: clean.usageCount,
               lastCopiedAt: clean.lastCopiedAt,
               updatedAt: serverTimestamp(),
@@ -563,6 +569,15 @@ export async function syncWorkspaceDiffToCloud(
               title: clean.title,
               content: clean.content,
               tags: clean.tags,
+              isPinned: clean.isPinned,
+              updatedAt: serverTimestamp(),
+            }),
+        });
+      } else if (pinChanged) {
+        operations.push({
+          run: (batch) =>
+            batch.update(tplRef, {
+              isPinned: clean.isPinned,
               updatedAt: serverTimestamp(),
             }),
         });
@@ -796,6 +811,7 @@ export function hasCustomLocalContent(workspace: WorkspaceData): boolean {
         base.content !== t.content ||
         base.tabId !== t.tabId ||
         base.categoryId !== t.categoryId ||
+        Boolean(base.isPinned) !== Boolean(t.isPinned) ||
         base.tags.join('|') !== t.tags.join('|')
       ) {
         return true;
@@ -867,6 +883,7 @@ export function isRemoteSnapshotEquivalentToLocal(
       remote.categoryId !== clean.categoryId ||
       remote.title !== clean.title ||
       remote.content !== clean.content ||
+      Boolean(remote.isPinned) !== clean.isPinned ||
       remote.usageCount !== clean.usageCount ||
       (remote.lastCopiedAt || '') !== clean.lastCopiedAt ||
       remoteTags.length !== clean.tags.length ||

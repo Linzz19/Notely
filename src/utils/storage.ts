@@ -219,6 +219,7 @@ export function parseBackupJson(rawText: string): ParsedBackupResult {
               .map((tag) => tag.trim().toLowerCase())
               .filter(Boolean)
           : [],
+        isPinned: tpl.isPinned === true,
         usageCount: typeof tpl.usageCount === 'number' ? tpl.usageCount : 0,
         createdAt: typeof tpl.createdAt === 'string' ? tpl.createdAt : now,
         updatedAt: typeof tpl.updatedAt === 'string' ? tpl.updatedAt : now,

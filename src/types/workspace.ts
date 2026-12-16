@@ -25,6 +25,7 @@ export interface SnippetTemplate {
   title: string;
   content: string;
   tags: string[];
+  isPinned?: boolean;
   usageCount: number;
   createdAt: string;
   updatedAt: string;

@@ -5,6 +5,7 @@ import {
   FolderOpen,
   HelpCircle,
   Moon,
+  Pin,
   Plus,
   Search,
   Sun,
@@ -166,7 +167,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             tabName,
             categoryName,
             varsCount: extractVariables(tpl.content).length,
-            score: tpl.usageCount,
+            score: (tpl.isPinned ? 1000000 : 0) + tpl.usageCount,
           };
         }
 
@@ -194,7 +195,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           tabName,
           categoryName,
           varsCount: extractVariables(tpl.content).length,
-          score: score + Math.min(tpl.usageCount, 5),
+          score: score + Math.min(tpl.usageCount, 5) + (tpl.isPinned ? 3 : 0),
         };
       })
       .filter((x): x is Extract<PaletteItem, { kind: 'template' }> => x !== null)
@@ -388,6 +389,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
+                      {item.template.isPinned && (
+                        <Pin className="w-3 h-3 text-[var(--accent)] fill-current rotate-45 shrink-0" />
+                      )}
                       <span className="font-display text-[13px] font-semibold text-slate-900 dark:text-slate-100 truncate">
                         {item.template.title}
                       </span>

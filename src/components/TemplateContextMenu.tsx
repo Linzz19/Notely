@@ -10,6 +10,8 @@ import {
   FolderInput,
   Hash,
   Pencil,
+  Pin,
+  PinOff,
   Plus,
   Square,
   Trash2,
@@ -36,6 +38,7 @@ interface TemplateContextMenuProps {
   onClose: () => void;
   onCopyTemplate: (template: SnippetTemplate, format: CopyFormat) => void;
   onEditTemplate: (templateId: string) => void;
+  onSetPinned: (templateIds: string[], pinned: boolean) => void;
   onAssignCategory: (templateIds: string[], categoryId: string) => void;
   onCreateCategoryAndAssign: (templateIds: string[], categoryName: string) => void;
   onMoveToTab: (templateIds: string[], targetTabId: string) => void;
@@ -61,6 +64,7 @@ export const TemplateContextMenu: React.FC<TemplateContextMenuProps> = ({
   onClose,
   onCopyTemplate,
   onEditTemplate,
+  onSetPinned,
   onAssignCategory,
   onCreateCategoryAndAssign,
   onMoveToTab,
@@ -242,6 +246,35 @@ export const TemplateContextMenu: React.FC<TemplateContextMenuProps> = ({
           <div className="my-1 border-t border-[var(--surface-border)]" />
         </>
       )}
+
+      {/* Pin / Unpin (single or bulk) */}
+      {(() => {
+        const allPinned = targetTemplates.every((t) => Boolean(t.isPinned));
+        return (
+          <button
+            type="button"
+            role="menuitem"
+            onMouseEnter={() => setActiveSubmenu(null)}
+            onClick={() => {
+              onSetPinned(targetIds, !allPinned);
+              onClose();
+            }}
+            className="w-full px-3 py-1.5 flex items-center gap-2.5 text-left hover:bg-[var(--surface-hover)] transition-colors"
+          >
+            {allPinned ? (
+              <>
+                <PinOff className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                <span>{isSingle ? 'Unpin Template' : `Unpin ${count} Templates`}</span>
+              </>
+            ) : (
+              <>
+                <Pin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span>{isSingle ? 'Pin to Top' : `Pin ${count} Templates`}</span>
+              </>
+            )}
+          </button>
+        );
+      })()}
 
       {/* Assign to Category (Single category per template — works for 1 or many) */}
       <div

@@ -151,6 +151,7 @@ service cloud.firestore {
              data.content is string &&
              data.content.size() <= 120000 &&
              isValidTagList(data.tags) &&
+             (!('isPinned' in data) || data.isPinned is bool) &&
              data.usageCount is number &&
              data.usageCount >= 0 &&
              data.usageCount <= 1000000 &&
@@ -273,7 +274,7 @@ service cloud.firestore {
                          isValidId(userId) &&
                          isValidId(templateId) &&
                          incoming().keys().hasAll(['ownerId', 'tabId', 'categoryId', 'title', 'content', 'tags', 'usageCount', 'lastCopiedAt', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['ownerId', 'tabId', 'categoryId', 'title', 'content', 'tags', 'usageCount', 'lastCopiedAt', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ownerId', 'tabId', 'categoryId', 'title', 'content', 'tags', 'isPinned', 'usageCount', 'lastCopiedAt', 'createdAt', 'updatedAt']) &&
                          isValidTemplate(incoming(), userId) &&
                          incoming().createdAt == request.time &&
                          incoming().updatedAt == request.time &&
@@ -287,12 +288,14 @@ service cloud.firestore {
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().updatedAt == request.time && (
-                           // Action: Edit template content, metadata, category, or tab
-                           incoming().diff(existing()).affectedKeys().hasOnly(['tabId', 'categoryId', 'title', 'content', 'tags', 'updatedAt']) ||
+                           // Action: Pin or unpin template
+                           incoming().diff(existing()).affectedKeys().hasOnly(['isPinned', 'updatedAt']) ||
+                           // Action: Edit template content, metadata, category, pin state, or tab
+                           incoming().diff(existing()).affectedKeys().hasOnly(['tabId', 'categoryId', 'title', 'content', 'tags', 'isPinned', 'updatedAt']) ||
                            // Action: Record clipboard copy usage increment
                            incoming().diff(existing()).affectedKeys().hasOnly(['usageCount', 'lastCopiedAt', 'updatedAt']) ||
                            // Action: Full template sync update (e.g., backup import, merge, or E2EE re-encryption)
-                           incoming().diff(existing()).affectedKeys().hasOnly(['tabId', 'categoryId', 'title', 'content', 'tags', 'usageCount', 'lastCopiedAt', 'updatedAt'])
+                           incoming().diff(existing()).affectedKeys().hasOnly(['tabId', 'categoryId', 'title', 'content', 'tags', 'isPinned', 'usageCount', 'lastCopiedAt', 'updatedAt'])
                          ) &&
                          parentUserExists(userId);
 

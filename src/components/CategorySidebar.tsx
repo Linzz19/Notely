@@ -7,6 +7,7 @@ import {
   Hash,
   Layers,
   Pencil,
+  Pin,
   Plus,
   Trash2,
   X,
@@ -261,12 +262,16 @@ export const CategorySidebar: React.FC<CategorySidebarProps> = ({
     setEditingCatName('');
   };
 
-  // Count templates per category and unassigned
+  // Count templates per category, pinned, and unassigned
   const categoryCounts = new Map<string, number>();
   let uncategorizedCount = 0;
+  let pinnedCount = 0;
   const validCatSet = new Set(categories.map((c) => c.id));
 
   for (const tpl of templatesInTab) {
+    if (tpl.isPinned) {
+      pinnedCount++;
+    }
     if (tpl.categoryId && validCatSet.has(tpl.categoryId)) {
       categoryCounts.set(tpl.categoryId, (categoryCounts.get(tpl.categoryId) || 0) + 1);
     } else {
@@ -391,6 +396,30 @@ export const CategorySidebar: React.FC<CategorySidebarProps> = ({
                 {templatesInTab.length}
               </span>
             </button>
+
+            {/* Pinned quick filter (shown whenever this tab has pinned templates or is active) */}
+            {(pinnedCount > 0 || activeCategoryId === 'pinned') && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectCategory('pinned');
+                  onCloseMobile();
+                }}
+                className={`w-full flex items-center justify-between px-2.5 py-2 rounded-md text-[13px] transition-colors ${
+                  activeCategoryId === 'pinned'
+                    ? 'bg-[var(--surface-elevated)] text-slate-900 dark:text-slate-100 font-semibold shadow-xs border border-[var(--surface-border)]'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-[var(--surface-hover)] font-medium border border-transparent'
+                }`}
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <Pin className="w-3.5 h-3.5 shrink-0 text-[var(--accent)] fill-current rotate-45" />
+                  <span className="truncate">Pinned</span>
+                </span>
+                <span className="font-mono text-xs tabular-nums text-slate-400 dark:text-slate-500 ml-2 shrink-0">
+                  {pinnedCount}
+                </span>
+              </button>
+            )}
 
             {sortedCategories.map((cat, index) => {
               const isSelected = activeCategoryId === cat.id;

@@ -851,7 +851,9 @@ export default function App() {
 
     const matching = templatesInTab.filter((tpl) => {
       // Category filter
-      if (workspace.activeCategoryId === 'uncategorized') {
+      if (workspace.activeCategoryId === 'pinned') {
+        if (!tpl.isPinned) return false;
+      } else if (workspace.activeCategoryId === 'uncategorized') {
         if (tpl.categoryId && validCatIds.has(tpl.categoryId)) return false;
       } else if (workspace.activeCategoryId !== 'all') {
         if (tpl.categoryId !== workspace.activeCategoryId) return false;
@@ -884,6 +886,11 @@ export default function App() {
     });
 
     return [...matching].sort((a, b) => {
+      const aPinned = Boolean(a.isPinned);
+      const bPinned = Boolean(b.isPinned);
+      if (aPinned !== bPinned) {
+        return aPinned ? -1 : 1;
+      }
       if (workspace.sortBy === 'usage') {
         if (b.usageCount !== a.usageCount) return b.usageCount - a.usageCount;
         return b.updatedAt.localeCompare(a.updatedAt);
@@ -1126,6 +1133,7 @@ export default function App() {
     const now = new Date().toISOString();
     const targetCategoryId =
       workspace.activeCategoryId !== 'all' &&
+      workspace.activeCategoryId !== 'pinned' &&
       workspace.activeCategoryId !== 'uncategorized'
         ? workspace.activeCategoryId
         : categoriesInTab[0]?.id ?? '';
@@ -1137,6 +1145,7 @@ export default function App() {
       title: 'Untitled Template',
       content: '',
       tags: workspace.activeTag ? [workspace.activeTag] : [],
+      isPinned: workspace.activeCategoryId === 'pinned',
       usageCount: 0,
       createdAt: now,
       updatedAt: now,
@@ -1267,6 +1276,7 @@ export default function App() {
         ...template,
         id: createId('tpl'),
         title: `${template.title} (Copy)`,
+        isPinned: false,
         usageCount: 0,
         createdAt: now,
         updatedAt: now,
@@ -1282,6 +1292,52 @@ export default function App() {
       pushToast('Template duplicated', 'info');
     },
     [pushToast, markLocalTemplateMutation]
+  );
+
+  const handleTogglePinTemplate = useCallback(
+    (templateId: string) => {
+      const target = workspaceRef.current.templates.find((t) => t.id === templateId);
+      if (!target) return;
+      const nextPinned = !Boolean(target.isPinned);
+      markLocalTemplateMutation(templateId);
+      setWorkspace((prev) => ({
+        ...prev,
+        templates: prev.templates.map((t) =>
+          t.id === templateId ? { ...t, isPinned: nextPinned } : t
+        ),
+      }));
+      pushToast(
+        nextPinned ? 'Template pinned' : 'Template unpinned',
+        'info',
+        nextPinned ? 'Kept at the top of your template list.' : undefined
+      );
+    },
+    [markLocalTemplateMutation, pushToast]
+  );
+
+  const handleSetTemplatesPinned = useCallback(
+    (templateIds: string[], pinned: boolean) => {
+      if (templateIds.length === 0) return;
+      for (const id of templateIds) markLocalTemplateMutation(id);
+      const idSet = new Set(templateIds);
+      setWorkspace((prev) => ({
+        ...prev,
+        templates: prev.templates.map((t) =>
+          idSet.has(t.id) ? { ...t, isPinned: pinned } : t
+        ),
+      }));
+      pushToast(
+        templateIds.length === 1
+          ? pinned
+            ? 'Template pinned'
+            : 'Template unpinned'
+          : pinned
+            ? `Pinned ${templateIds.length} templates`
+            : `Unpinned ${templateIds.length} templates`,
+        'info'
+      );
+    },
+    [markLocalTemplateMutation, pushToast]
   );
 
   const handleDeleteTemplate = useCallback(
@@ -1438,6 +1494,7 @@ export default function App() {
               ...t,
               id: copyId,
               title: `${t.title} (Copy)`,
+              isPinned: false,
               usageCount: 0,
               createdAt: now,
               updatedAt: now,
@@ -1675,6 +1732,7 @@ export default function App() {
 
   const activeCategoryLabel = useMemo(() => {
     if (workspace.activeCategoryId === 'all') return 'All Templates';
+    if (workspace.activeCategoryId === 'pinned') return 'Pinned Templates';
     if (workspace.activeCategoryId === 'uncategorized') return 'Unassigned';
     return (
       categoriesInTab.find((c) => c.id === workspace.activeCategoryId)?.name ||
@@ -1784,6 +1842,8 @@ export default function App() {
             onCopyTemplateWithFormat={handleRequestCopy}
             onEditTemplate={handleEditTemplateFromMenu}
             onCreateTemplate={handleCreateTemplate}
+            onTogglePinTemplate={handleTogglePinTemplate}
+            onSetTemplatesPinned={handleSetTemplatesPinned}
             onAssignTemplatesCategory={handleAssignTemplatesCategory}
             onCreateCategoryAndAssign={handleCreateCategoryAndAssign}
             onMoveTemplatesToTab={handleMoveTemplatesToTab}
@@ -1809,6 +1869,7 @@ export default function App() {
             copiedFormat={copiedInspectorFormat}
             onChangeViewMode={setInspectorMode}
             onUpdateTemplate={handleUpdateTemplate}
+            onTogglePinTemplate={handleTogglePinTemplate}
             onDuplicateTemplate={handleDuplicateTemplate}
             onDeleteTemplate={handleDeleteTemplate}
             onCopyTemplate={handleRequestCopy}

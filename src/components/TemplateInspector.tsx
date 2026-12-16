@@ -16,6 +16,7 @@ import {
   Link2,
   List,
   ListOrdered,
+  Pin,
   Plus,
   Quote,
   Trash2,
@@ -50,6 +51,7 @@ interface TemplateInspectorProps {
     templateId: string,
     patch: Partial<Pick<SnippetTemplate, 'title' | 'content' | 'categoryId' | 'tags'>>
   ) => void;
+  onTogglePinTemplate: (templateId: string) => void;
   onDuplicateTemplate: (template: SnippetTemplate) => void;
   onDeleteTemplate: (templateId: string) => void;
   onCopyTemplate: (template: SnippetTemplate, format: CopyFormat) => void;
@@ -73,6 +75,7 @@ export const TemplateInspector: React.FC<TemplateInspectorProps> = ({
   copiedFormat,
   onChangeViewMode,
   onUpdateTemplate,
+  onTogglePinTemplate,
   onDuplicateTemplate,
   onDeleteTemplate,
   onCopyTemplate,
@@ -533,6 +536,25 @@ export const TemplateInspector: React.FC<TemplateInspectorProps> = ({
           </button>
 
           <div className="h-4 w-px bg-[var(--surface-border)] mx-0.5" />
+
+          <button
+            type="button"
+            onClick={() => onTogglePinTemplate(template.id)}
+            title={template.isPinned ? 'Unpin template' : 'Pin template to top'}
+            aria-label={template.isPinned ? 'Unpin template' : 'Pin template'}
+            aria-pressed={Boolean(template.isPinned)}
+            className={`h-8 w-8 flex items-center justify-center rounded-md transition-colors ${
+              template.isPinned
+                ? 'bg-[var(--accent-soft)] text-[var(--accent)] hover:bg-[var(--accent-soft-strong)]'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-[var(--surface-hover)] hover:text-[var(--accent)]'
+            }`}
+          >
+            <Pin
+              className={`w-3.5 h-3.5 ${
+                template.isPinned ? 'fill-current rotate-45' : ''
+              }`}
+            />
+          </button>
 
           <button
             type="button"
