@@ -11,6 +11,12 @@ contextBridge.exposeInMainWorld('fluentDesktop', {
   openDataFolder: () => ipcRenderer.invoke('workspace:openFolder'),
 
   writeClipboard: (payload) => ipcRenderer.invoke('clipboard:write', payload),
+  writeClipboardImage: (dataUrl) => ipcRenderer.invoke('clipboard:writeImage', dataUrl),
+  saveMediaImage: (id, mimeType, dataUrl) =>
+    ipcRenderer.invoke('media:save', id, mimeType, dataUrl),
+  loadMediaImage: (id) => ipcRenderer.invoke('media:load', id),
+  loadAllMediaImages: () => ipcRenderer.invoke('media:loadAll'),
+  deleteMediaImage: (id) => ipcRenderer.invoke('media:delete', id),
   syncTheme: (theme) => ipcRenderer.invoke('theme:sync', theme),
 
   getDesktopPreferences: () => ipcRenderer.invoke('desktop:getPreferences'),

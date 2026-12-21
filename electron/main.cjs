@@ -17,6 +17,10 @@ const http = require('http');
 const path = require('path');
 
 const MAX_WORKSPACE_BYTES = 20 * 1024 * 1024; // 20 MB safety bound
+const MAX_BACKUP_BYTES = 50 * 1024 * 1024; // 50 MB safety bound for backups bundling screenshots
+const MAX_SINGLE_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB max per saved screenshot
+const SAFE_IMAGE_ID_REGEX = /^img_[a-zA-Z0-9_-]{4,64}$/;
+const SAFE_IMAGE_DATA_URL_REGEX = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 const DPAPI_ENVELOPE_FORMAT = 'dpapi-v1';
 
 let autoUpdater = null;
@@ -64,7 +68,7 @@ function startLocalAppServer() {
     "script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com https://www.gstatic.com https://*.firebaseapp.com https://www.google.com",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com data:",
-    "img-src 'self' data: https://*.googleusercontent.com https://*.gstatic.com",
+    "img-src 'self' data: blob: https:",
     "connect-src 'self' https://*.googleapis.com https://www.googleapis.com https://*.firebaseapp.com https://*.firebaseio.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://accounts.google.com",
     "frame-src https://*.firebaseapp.com https://accounts.google.com https://apis.google.com",
     "object-src 'none'",
@@ -1097,6 +1101,135 @@ function registerIpcHandlers() {
     }
   });
 
+  ipcMain.handle('clipboard:writeImage', (_event, dataUrl) => {
+    if (
+      typeof dataUrl !== 'string' ||
+      Buffer.byteLength(dataUrl, 'utf8') > MAX_SINGLE_IMAGE_BYTES ||
+      !SAFE_IMAGE_DATA_URL_REGEX.test(dataUrl)
+    ) {
+      return false;
+    }
+    try {
+      const img = nativeImage.createFromDataURL(dataUrl);
+      if (img.isEmpty()) return false;
+      clipboard.writeImage(img);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
+  const getMediaDir = () => {
+    const dir = path.join(getDataDir(), 'images');
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    return dir;
+  };
+
+  const getSafeMediaPath = (id) => {
+    if (typeof id !== 'string' || !SAFE_IMAGE_ID_REGEX.test(id)) return null;
+    const mediaDir = path.resolve(getMediaDir());
+    const targetPath = path.resolve(mediaDir, `${id}.json`);
+    if (!targetPath.startsWith(mediaDir + path.sep)) return null;
+    return targetPath;
+  };
+
+  ipcMain.handle('media:save', (_event, id, mimeType, dataUrl) => {
+    const filePath = getSafeMediaPath(id);
+    if (
+      !filePath ||
+      typeof mimeType !== 'string' ||
+      typeof dataUrl !== 'string' ||
+      Buffer.byteLength(dataUrl, 'utf8') > MAX_SINGLE_IMAGE_BYTES ||
+      !SAFE_IMAGE_DATA_URL_REGEX.test(dataUrl)
+    ) {
+      return false;
+    }
+    try {
+      atomicWriteJson(
+        filePath,
+        JSON.stringify({
+          id,
+          mimeType,
+          dataUrl,
+          savedAt: new Date().toISOString(),
+        })
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
+  ipcMain.handle('media:load', (_event, id) => {
+    const filePath = getSafeMediaPath(id);
+    if (!filePath || !fs.existsSync(filePath)) return null;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      if (
+        !parsed ||
+        typeof parsed.dataUrl !== 'string' ||
+        !SAFE_IMAGE_DATA_URL_REGEX.test(parsed.dataUrl)
+      ) {
+        return null;
+      }
+      return {
+        id,
+        mimeType: typeof parsed.mimeType === 'string' ? parsed.mimeType : 'image/png',
+        dataUrl: parsed.dataUrl,
+      };
+    } catch {
+      return null;
+    }
+  });
+
+  ipcMain.handle('media:loadAll', () => {
+    const result = {};
+    try {
+      const dir = getMediaDir();
+      const entries = fs.readdirSync(dir);
+      for (const entry of entries) {
+        if (!entry.endsWith('.json')) continue;
+        const id = entry.slice(0, -5);
+        if (!SAFE_IMAGE_ID_REGEX.test(id)) continue;
+        const filePath = path.join(dir, entry);
+        try {
+          const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+          if (
+            parsed &&
+            typeof parsed.dataUrl === 'string' &&
+            SAFE_IMAGE_DATA_URL_REGEX.test(parsed.dataUrl)
+          ) {
+            result[id] = {
+              id,
+              mimeType: typeof parsed.mimeType === 'string' ? parsed.mimeType : 'image/png',
+              dataUrl: parsed.dataUrl,
+            };
+          }
+        } catch {
+          // Skip malformed image entry
+        }
+      }
+    } catch {
+      // Return whatever was loaded
+    }
+    return result;
+  });
+
+  ipcMain.handle('media:delete', (_event, id) => {
+    const filePath = getSafeMediaPath(id);
+    if (!filePath) return false;
+    try {
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
   ipcMain.handle('theme:sync', (_event, theme) => {
     if (mainWindow && !mainWindow.isDestroyed() && process.platform === 'win32') {
       try {
@@ -1156,7 +1289,7 @@ function registerIpcHandlers() {
     if (
       !mainWindow ||
       typeof jsonString !== 'string' ||
-      Buffer.byteLength(jsonString, 'utf8') > MAX_WORKSPACE_BYTES
+      Buffer.byteLength(jsonString, 'utf8') > MAX_BACKUP_BYTES
     ) {
       return { canceled: true };
     }
@@ -1188,7 +1321,7 @@ function registerIpcHandlers() {
 
     const filePath = result.filePaths[0];
     const stat = fs.statSync(filePath);
-    if (stat.size > MAX_WORKSPACE_BYTES) {
+    if (stat.size > MAX_BACKUP_BYTES) {
       return { canceled: true };
     }
     const content = fs.readFileSync(filePath, 'utf8');

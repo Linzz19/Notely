@@ -1,6 +1,40 @@
 import { CopyFormat, ParsedVariable } from '../types/workspace';
+import {
+  ensureImagesLoaded,
+  extractLocalImageIds,
+  getCachedImage,
+  isSafeImageDataUrl,
+  isSafeLocalImageId,
+} from './mediaStore';
 
 const VARIABLE_REGEX = /\{\{\s*([a-zA-Z0-9_.\- ]+?)(?:\|([^}]*))?\s*\}\}/g;
+// Supports balanced single-level parentheses inside URLs (e.g. Wikipedia or img_(1).png)
+const BALANCED_URL_PATTERN = '(?:[^()\\s\\n]+|\\([^()\\s\\n]*\\))+';
+const MARKDOWN_IMAGE_REGEX = new RegExp(
+  `!\\[([^\\]]*)\\]\\((${BALANCED_URL_PATTERN})\\)`,
+  'g'
+);
+const MARKDOWN_LINK_REGEX = new RegExp(
+  `\\[([^\\]]+)\\]\\((${BALANCED_URL_PATTERN})\\)`,
+  'g'
+);
+const STANDALONE_IMAGE_LINE_REGEX = new RegExp(
+  `^\\s*!\\[([^\\]]*)\\]\\((${BALANCED_URL_PATTERN})\\)\\s*$`
+);
+
+export interface MarkdownRenderOptions {
+  highlightVariables?: boolean;
+  resolveLocalImage?: (id: string) => string | null;
+}
+
+export type ResolvedImageSource =
+  | { status: 'ok'; src: string; isLocal: boolean; localId?: string }
+  | { status: 'missing-local'; localId: string; isLocal: true }
+  | { status: 'invalid' };
+
+export type RenderedMarkdownSegment =
+  | { type: 'markdown'; content: string }
+  | { type: 'image'; alt: string; rawSrc: string };
 
 /**
  * Extracts unique {{variable}} or {{variable|default}} tokens in order of first appearance.
@@ -69,62 +103,268 @@ function sanitizeUrl(url: string): string {
   return '#';
 }
 
-function formatInlineMarkdown(text: string, highlightVariables: boolean): string {
-  // Extract inline code segments first so markdown inside backticks is preserved literally
-  const codeSegments: string[] = [];
-  let working = text.replace(/`([^`\n]+)`/g, (_m, code: string) => {
-    const idx = codeSegments.length;
-    codeSegments.push(`<code>${escapeHtml(code)}</code>`);
-    return `\uE000CODE${idx}\uE001`;
-  });
-
-  // Extract variable tokens if highlighting for preview
-  const varSegments: string[] = [];
-  if (highlightVariables) {
-    working = working.replace(VARIABLE_REGEX, (full) => {
-      const idx = varSegments.length;
-      varSegments.push(`<span class="var-token">${escapeHtml(full)}</span>`);
-      return `\uE000VAR${idx}\uE001`;
-    });
+/**
+ * Strictly validates and resolves an image URL from Markdown:
+ * - Allows https:// and http:// URLs
+ * - Resolves local-img://img_... references via resolveLocalImage (accepting only safe raster data URLs)
+ * - Rejects javascript:, data:image/svg+xml, file:, and other unsafe schemes
+ */
+export function resolveMarkdownImageSrc(
+  rawUrl: string,
+  resolveLocalImage?: (id: string) => string | null
+): ResolvedImageSource {
+  const trimmed = rawUrl.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+  if (!trimmed) {
+    return { status: 'invalid' };
   }
 
-  // Extract markdown links [label](url)
-  const linkSegments: string[] = [];
-  working = working.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, label: string, url: string) => {
-    const idx = linkSegments.length;
-    const safeUrl = sanitizeUrl(url);
-    linkSegments.push(`<a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`);
-    return `\uE000LINK${idx}\uE001`;
-  });
+  if (trimmed.startsWith('local-img://')) {
+    const localId = trimmed.slice('local-img://'.length);
+    if (!isSafeLocalImageId(localId)) {
+      return { status: 'invalid' };
+    }
+    const resolved = resolveLocalImage ? resolveLocalImage(localId) : null;
+    if (resolved && isSafeImageDataUrl(resolved)) {
+      return { status: 'ok', src: resolved, isLocal: true, localId };
+    }
+    return { status: 'missing-local', localId, isLocal: true };
+  }
 
-  // Escape remaining text
+  if (/^https?:\/\/\S+$/i.test(trimmed)) {
+    return { status: 'ok', src: trimmed, isLocal: false };
+  }
+
+  return { status: 'invalid' };
+}
+
+/**
+ * Splits Markdown into alternating prose segments and standalone image blocks while
+ * respecting fenced code blocks so preview panes can render interactive image cards.
+ */
+export function splitMarkdownForPreview(markdown: string): RenderedMarkdownSegment[] {
+  const normalized = markdown.replace(/\r\n/g, '\n');
+  const lines = normalized.split('\n');
+  const segments: RenderedMarkdownSegment[] = [];
+  let buffer: string[] = [];
+  let inCodeFence = false;
+
+  const flushBuffer = () => {
+    if (buffer.length === 0) return;
+    const joined = buffer.join('\n');
+    if (joined.trim().length > 0) {
+      segments.push({ type: 'markdown', content: joined });
+    }
+    buffer = [];
+  };
+
+  for (const line of lines) {
+    if (line.trim().startsWith('```')) {
+      inCodeFence = !inCodeFence;
+      buffer.push(line);
+      continue;
+    }
+
+    if (!inCodeFence) {
+      const imageMatch = line.match(STANDALONE_IMAGE_LINE_REGEX);
+      if (imageMatch) {
+        flushBuffer();
+        segments.push({
+          type: 'image',
+          alt: imageMatch[1].trim(),
+          rawSrc: imageMatch[2].trim(),
+        });
+        continue;
+      }
+    }
+
+    buffer.push(line);
+  }
+
+  flushBuffer();
+  return segments;
+}
+
+interface InlineContext {
+  options: MarkdownRenderOptions;
+  store: string[];
+}
+
+interface InlinePassFlags {
+  allowCode: boolean;
+  allowImages: boolean;
+  allowLinks: boolean;
+  allowUnderline: boolean;
+}
+
+function stashToken(ctx: InlineContext, html: string): string {
+  const idx = ctx.store.length;
+  ctx.store.push(html);
+  return `\uE000PH${idx}\uE001`;
+}
+
+function restoreTokens(text: string, store: string[]): string {
+  let result = text;
+  for (let pass = 0; pass < 10; pass++) {
+    if (!result.includes('\uE000PH')) break;
+    result = result.replace(/\uE000PH(\d+)\uE001/g, (_m, idx: string) => {
+      const val = store[Number(idx)];
+      return val !== undefined ? val : '';
+    });
+  }
+  return result;
+}
+
+function formatInlineInternal(
+  text: string,
+  ctx: InlineContext,
+  flags: InlinePassFlags
+): string {
+  let working = text;
+
+  // 1. Extract inline code first so all syntax inside backticks remains literal
+  if (flags.allowCode) {
+    working = working.replace(/`([^`\n]+)`/g, (_m, code: string) =>
+      stashToken(ctx, `<code>${escapeHtml(code)}</code>`)
+    );
+  }
+
+  // 2. Extract Markdown images ![alt](url) BEFORE links [label](url)
+  if (flags.allowImages) {
+    working = working.replace(
+      new RegExp(MARKDOWN_IMAGE_REGEX.source, 'g'),
+      (full, rawAlt: string, rawUrl: string) => {
+        const resolved = resolveMarkdownImageSrc(rawUrl, ctx.options.resolveLocalImage);
+        const cleanAlt = rawAlt.trim() || 'Screenshot';
+
+        if (resolved.status === 'ok') {
+          return stashToken(
+            ctx,
+            `<img src="${escapeHtml(resolved.src)}" alt="${escapeHtml(cleanAlt)}" class="notely-inline-img" referrerpolicy="no-referrer" style="max-width:100%;height:auto;border-radius:6px;display:block;margin:8px 0;" />`
+          );
+        }
+
+        if (resolved.status === 'missing-local') {
+          return stashToken(
+            ctx,
+            `<span class="notely-img-missing-inline">[Screenshot unavailable on this device: ${escapeHtml(cleanAlt)}]</span>`
+          );
+        }
+
+        return full;
+      }
+    );
+  }
+
+  // 3. Extract Markdown links [label](url), recursively formatting inline styles inside labels
+  if (flags.allowLinks) {
+    working = working.replace(
+      new RegExp(MARKDOWN_LINK_REGEX.source, 'g'),
+      (_m, label: string, url: string) => {
+        const safeUrl = sanitizeUrl(url);
+        const formattedLabel = formatInlineInternal(label, ctx, {
+          allowCode: false,
+          allowImages: false,
+          allowLinks: false,
+          allowUnderline: flags.allowUnderline,
+        });
+        return stashToken(
+          ctx,
+          `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${formattedLabel}</a>`
+        );
+      }
+    );
+  }
+
+  // 4. Extract strictly balanced attribute-free <u>...</u> tags from innermost outward
+  if (flags.allowUnderline) {
+    const underlinePattern = /<u>((?:(?!<\/?u>)[\s\S])+?)<\/u>/gi;
+    for (let depth = 0; depth < 6; depth++) {
+      let replaced = false;
+      working = working.replace(underlinePattern, (_m, inner: string) => {
+        replaced = true;
+        const formattedInner = formatInlineInternal(inner, ctx, {
+          allowCode: false,
+          allowImages: false,
+          allowLinks: false,
+          allowUnderline: false,
+        });
+        return stashToken(ctx, `<u>${formattedInner}</u>`);
+      });
+      if (!replaced) break;
+    }
+  }
+
+  // 5. Extract variable tokens if highlighting for preview
+  if (ctx.options.highlightVariables) {
+    working = working.replace(VARIABLE_REGEX, (full) =>
+      stashToken(ctx, `<span class="var-token">${escapeHtml(full)}</span>`)
+    );
+  }
+
+  // 6. Escape all remaining untrusted HTML (blocks <script>, <u onclick=...>, etc.)
   working = escapeHtml(working);
 
+  // 7. Apply emphasis & strikethrough with nested support and non-space guards
   // Bold + Italic (***text***)
-  working = working.replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>');
-  // Bold (**text** or __text__)
-  working = working.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  working = working.replace(/__([^_]+)__/g, '<strong>$1</strong>');
-  // Italic (*text* or _text_)
-  working = working.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
-  working = working.replace(/(^|\s)_([^_\n]+)_(\s|$|[.,!?;:])/g, '$1<em>$2</em>$3');
+  working = working.replace(
+    /(?<!\*)\*\*\*(?!\s)((?:(?!\*\*\*)[\s\S])+?)(?<!\s)\*\*\*(?!\*)/g,
+    '<strong><em>$1</em></strong>'
+  );
+  // Bold (**text**) — allows single *italic* inside **bold**
+  working = working.replace(
+    /(?<!\*)\*\*(?!\s)((?:(?!\*\*)[\s\S])+?)(?<!\s)\*\*(?!\*)/g,
+    '<strong>$1</strong>'
+  );
+  // Double-underscore Bold (__text__) with word/punctuation/entity boundary guards
+  working = working.replace(
+    /(^|[\s([{"'.,!?;:\uE000-\uE001>])__(?!\s)((?:(?!__)[\s\S])+?)(?<!\s)__(?=$|[\s)\]}"'.,!?;:&\uE000-\uE001<])/g,
+    '$1<strong>$2</strong>'
+  );
+  // Italic (*text*) — guards against math like "2 * 3 * 4"
+  working = working.replace(
+    /(?<!\*)\*(?!\s)([^*]+?)(?<!\s)\*(?!\*)/g,
+    '<em>$1</em>'
+  );
+  // Underscore Italic (_text_) — protects snake_case while allowing (_italic_) and "_quoted_"
+  working = working.replace(
+    /(^|[\s([{"';:>])_(?!\s)([^_]+?)(?<!\s)_(?=$|[\s)\]}"'.,!?;:&<])/g,
+    '$1<em>$2</em>'
+  );
   // Strikethrough (~~text~~)
-  working = working.replace(/~~([^~]+)~~/g, '<s>$1</s>');
+  working = working.replace(
+    /~~(?!\s)((?:(?!~~)[\s\S])+?)(?<!\s)~~/g,
+    '<s>$1</s>'
+  );
 
-  // Restore placeholders
-  working = working.replace(/\uE000LINK(\d+)\uE001/g, (_m, idx: string) => linkSegments[Number(idx)]);
-  working = working.replace(/\uE000VAR(\d+)\uE001/g, (_m, idx: string) => varSegments[Number(idx)]);
-  working = working.replace(/\uE000CODE(\d+)\uE001/g, (_m, idx: string) => codeSegments[Number(idx)]);
+  // 8. Convert soft line breaks within multi-line paragraphs/underlines/bold blocks
+  working = working.replace(/\n/g, '<br />');
 
   return working;
+}
+
+function formatInlineMarkdown(text: string, options: MarkdownRenderOptions): string {
+  const ctx: InlineContext = {
+    options,
+    store: [],
+  };
+  const formatted = formatInlineInternal(text, ctx, {
+    allowCode: true,
+    allowImages: true,
+    allowLinks: true,
+    allowUnderline: true,
+  });
+  return restoreTokens(formatted, ctx.store);
 }
 
 /**
  * Compiles Markdown to clean semantic HTML suitable for previewing and pasting into
  * Outlook, Gmail, Microsoft Teams, Slack, Zendesk, and documentation editors.
  */
-export function markdownToHtml(markdown: string, options?: { highlightVariables?: boolean }): string {
-  const highlightVariables = options?.highlightVariables ?? false;
+export function markdownToHtml(markdown: string, options?: MarkdownRenderOptions): string {
+  const renderOptions: MarkdownRenderOptions = {
+    highlightVariables: options?.highlightVariables ?? false,
+    resolveLocalImage: options?.resolveLocalImage,
+  };
   const normalized = markdown.replace(/\r\n/g, '\n');
   const lines = normalized.split('\n');
   const htmlBlocks: string[] = [];
@@ -161,26 +401,32 @@ export function markdownToHtml(markdown: string, options?: { highlightVariables?
       continue;
     }
 
-    // Headings (#, ##, ###)
-    const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
+    // Standalone image line
+    if (STANDALONE_IMAGE_LINE_REGEX.test(line)) {
+      const renderedImage = formatInlineMarkdown(line.trim(), renderOptions);
+      htmlBlocks.push(`<p>${renderedImage}</p>`);
+      i++;
+      continue;
+    }
+
+    // Headings (# through ######)
+    const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
     if (headingMatch) {
-      const level = headingMatch[1].length;
-      const content = formatInlineMarkdown(headingMatch[2].trim(), highlightVariables);
+      const level = Math.min(headingMatch[1].length, 6);
+      const content = formatInlineMarkdown(headingMatch[2].trim(), renderOptions);
       htmlBlocks.push(`<h${level}>${content}</h${level}>`);
       i++;
       continue;
     }
 
-    // Blockquote
+    // Blockquote (formatted as a joined block so multi-line bold/underline works across > lines)
     if (line.trim().startsWith('>')) {
       const quoteLines: string[] = [];
       while (i < lines.length && lines[i].trim().startsWith('>')) {
         quoteLines.push(lines[i].replace(/^\s*>\s?/, ''));
         i++;
       }
-      const quoteHtml = quoteLines
-        .map((q) => formatInlineMarkdown(q, highlightVariables))
-        .join('<br />');
+      const quoteHtml = formatInlineMarkdown(quoteLines.join('\n'), renderOptions);
       htmlBlocks.push(`<blockquote><p>${quoteHtml}</p></blockquote>`);
       continue;
     }
@@ -190,7 +436,7 @@ export function markdownToHtml(markdown: string, options?: { highlightVariables?
       const items: string[] = [];
       while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
         const itemText = lines[i].replace(/^\s*[-*+]\s+/, '');
-        items.push(`<li>${formatInlineMarkdown(itemText, highlightVariables)}</li>`);
+        items.push(`<li>${formatInlineMarkdown(itemText, renderOptions)}</li>`);
         i++;
       }
       htmlBlocks.push(`<ul>${items.join('')}</ul>`);
@@ -202,21 +448,22 @@ export function markdownToHtml(markdown: string, options?: { highlightVariables?
       const items: string[] = [];
       while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
         const itemText = lines[i].replace(/^\s*\d+\.\s+/, '');
-        items.push(`<li>${formatInlineMarkdown(itemText, highlightVariables)}</li>`);
+        items.push(`<li>${formatInlineMarkdown(itemText, renderOptions)}</li>`);
         i++;
       }
       htmlBlocks.push(`<ol>${items.join('')}</ol>`);
       continue;
     }
 
-    // Paragraph (preserve intentional single line breaks for email greetings/signatures)
+    // Paragraph (formatted as a joined block so multi-line bold/italic/underline works cleanly)
     const paraLines: string[] = [];
     while (
       i < lines.length &&
       lines[i].trim() !== '' &&
       !lines[i].trim().startsWith('```') &&
       !/^\s*([-*_])\1{2,}\s*$/.test(lines[i]) &&
-      !/^#{1,3}\s+/.test(lines[i]) &&
+      !STANDALONE_IMAGE_LINE_REGEX.test(lines[i]) &&
+      !/^#{1,6}\s+/.test(lines[i]) &&
       !lines[i].trim().startsWith('>') &&
       !/^\s*[-*+]\s+/.test(lines[i]) &&
       !/^\s*\d+\.\s+/.test(lines[i])
@@ -224,9 +471,7 @@ export function markdownToHtml(markdown: string, options?: { highlightVariables?
       paraLines.push(lines[i]);
       i++;
     }
-    const paraHtml = paraLines
-      .map((p) => formatInlineMarkdown(p, highlightVariables))
-      .join('<br />');
+    const paraHtml = formatInlineMarkdown(paraLines.join('\n'), renderOptions);
     htmlBlocks.push(`<p>${paraHtml}</p>`);
   }
 
@@ -234,27 +479,62 @@ export function markdownToHtml(markdown: string, options?: { highlightVariables?
 }
 
 /**
- * Strips Markdown formatting into clean, readable plain text for text/plain clipboard fallback.
+ * Strips Markdown formatting, <u> tags, and image tokens into clean, readable plain text
+ * for text/plain clipboard fallback and snippet list previews while keeping code literal.
  */
 export function markdownToPlainText(markdown: string): string {
-  return markdown
-    .replace(/\r\n/g, '\n')
-    .replace(/```[^\n]*\n([\s\S]*?)```/g, (_m, code: string) => code.trimEnd())
-    .replace(/^#{1,3}\s+/gm, '')
+  const protectedBlocks: string[] = [];
+  const stashPlain = (literal: string): string => {
+    const idx = protectedBlocks.length;
+    protectedBlocks.push(literal);
+    return `\uE000PT${idx}\uE001`;
+  };
+
+  let working = markdown.replace(/\r\n/g, '\n');
+
+  // Protect fenced code blocks first so inner markdown/tags stay intact
+  working = working.replace(/```[^\n]*\n([\s\S]*?)```/g, (_m, code: string) =>
+    stashPlain(code.trimEnd())
+  );
+
+  // Protect inline code spans so inner markdown/tags stay intact
+  working = working.replace(/`([^`\n]+)`/g, (_m, code: string) => stashPlain(code));
+
+  working = working
+    .replace(/^#{1,6}\s+/gm, '')
     .replace(/^\s*>\s?/gm, '')
     .replace(/^\s*[-*+]\s+/gm, '• ')
     .replace(/^\s*([-*_])\1{2,}\s*$/gm, '---')
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, label: string, url: string) =>
-      label.trim() === url.trim() ? url.trim() : `${label} (${url})`
+    .replace(
+      new RegExp(MARKDOWN_IMAGE_REGEX.source, 'g'),
+      (_m, alt: string) => (alt.trim() ? `[Image: ${alt.trim()}]` : '[Image]')
     )
-    .replace(/\*\*\*([^*]+)\*\*\*/g, '$1')
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/__([^_]+)__/g, '$1')
-    .replace(/\*([^*\n]+)\*/g, '$1')
-    .replace(/(^|\s)_([^_\n]+)_(\s|$|[.,!?;:])/g, '$1$2$3')
-    .replace(/~~([^~]+)~~/g, '$1')
-    .replace(/`([^`\n]+)`/g, '$1')
-    .trim();
+    .replace(
+      new RegExp(MARKDOWN_LINK_REGEX.source, 'g'),
+      (_m, label: string, url: string) =>
+        label.trim() === url.trim() ? url.trim() : `${label} (${url})`
+    )
+    .replace(/<\/?u>/gi, '')
+    .replace(/(?<!\*)\*\*\*(?!\s)((?:(?!\*\*\*)[\s\S])+?)(?<!\s)\*\*\*(?!\*)/g, '$1')
+    .replace(/(?<!\*)\*\*(?!\s)((?:(?!\*\*)[\s\S])+?)(?<!\s)\*\*(?!\*)/g, '$1')
+    .replace(
+      /(^|[\s([{"'.,!?;:\uE000-\uE001])__(?!\s)((?:(?!__)[\s\S])+?)(?<!\s)__(?=$|[\s)\]}"'.,!?;:\uE000-\uE001])/g,
+      '$1$2'
+    )
+    .replace(/(?<!\*)\*(?!\s)([^*]+?)(?<!\s)\*(?!\*)/g, '$1')
+    .replace(
+      /(^|[\s([{"'])_(?!\s)([^_]+?)(?<!\s)_(?=$|[\s)\]}"'.,!?;:])/g,
+      '$1$2'
+    )
+    .replace(/~~(?!\s)((?:(?!~~)[\s\S])+?)(?<!\s)~~/g, '$1');
+
+  // Restore protected code literals
+  working = working.replace(/\uE000PT(\d+)\uE001/g, (_m, idx: string) => {
+    const val = protectedBlocks[Number(idx)];
+    return val !== undefined ? val : '';
+  });
+
+  return working.trim();
 }
 
 /**
@@ -322,7 +602,7 @@ function legacyPlainCopy(text: string): boolean {
 
 /**
  * Copies template content in the requested format:
- * - 'rich': Writes both text/html and text/plain via ClipboardItem (with legacy fallback)
+ * - 'rich': Writes both text/html (with resolved inline screenshots + underline) and text/plain
  * - 'plain': Strips Markdown syntax and copies clean plain text
  * - 'markdown': Copies exact raw Markdown source
  */
@@ -331,10 +611,18 @@ export async function copyTemplateToClipboard(
   format: CopyFormat = 'rich'
 ): Promise<{ success: boolean; actualFormat: CopyFormat }> {
   const plainText = format === 'markdown' ? content : markdownToPlainText(content);
-  const wrappedHtml =
-    format === 'rich'
-      ? `<div>${markdownToHtml(content, { highlightVariables: false })}</div>`
-      : undefined;
+
+  let wrappedHtml: string | undefined;
+  if (format === 'rich') {
+    const localIds = extractLocalImageIds(content);
+    if (localIds.length > 0) {
+      await ensureImagesLoaded(localIds);
+    }
+    wrappedHtml = `<div>${markdownToHtml(content, {
+      highlightVariables: false,
+      resolveLocalImage: (id) => getCachedImage(id)?.dataUrl ?? null,
+    })}</div>`;
+  }
 
   // Native Windows desktop clipboard (zero browser permission prompts, full HTML + text fidelity)
   if (window.fluentDesktop?.isElectron) {

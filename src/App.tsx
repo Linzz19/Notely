@@ -49,6 +49,11 @@ import {
   syncWorkspaceDiffToCloud,
 } from './utils/cloudSync';
 import {
+  hydrateMediaStore,
+  pruneOrphanLocalImages,
+  restoreBackupImages,
+} from './utils/mediaStore';
+import {
   loadDesktopWorkspace,
   loadWorkspace,
   ParsedBackupResult,
@@ -165,6 +170,11 @@ export default function App() {
   const editBurstRef = useRef<{ templateId: string; lastEditAt: number } | null>(
     null
   );
+
+  // Hydrate locally stored screenshots into memory cache on startup
+  useEffect(() => {
+    void hydrateMediaStore();
+  }, []);
 
   // Hydrate workspace from %APPDATA%\Notely\workspace.json when running as Windows .exe
   useEffect(() => {
@@ -291,6 +301,13 @@ export default function App() {
       }, 2800);
     },
     []
+  );
+
+  const handleMediaToast = useCallback(
+    (message: string, tone?: 'default' | 'error') => {
+      pushToast(message, tone === 'error' ? 'error' : 'success');
+    },
+    [pushToast]
   );
 
   const getProtectedTemplateIds = useCallback((): Set<string> => {
@@ -1343,10 +1360,14 @@ export default function App() {
   const handleDeleteTemplate = useCallback(
     (templateId: string) => {
       markLocalTemplateDeletion(templateId);
+      const nextTemplates = workspaceRef.current.templates.filter(
+        (t) => t.id !== templateId
+      );
       setWorkspace((prev) => ({
         ...prev,
         templates: prev.templates.filter((t) => t.id !== templateId),
       }));
+      void pruneOrphanLocalImages(nextTemplates);
       if (selectedTemplateId === templateId) {
         setSelectedTemplateId(null);
         setMobilePane('list');
@@ -1526,10 +1547,14 @@ export default function App() {
       if (templateIds.length === 0) return;
       for (const id of templateIds) markLocalTemplateDeletion(id);
       const idSet = new Set(templateIds);
+      const nextTemplates = workspaceRef.current.templates.filter(
+        (t) => !idSet.has(t.id)
+      );
       setWorkspace((prev) => ({
         ...prev,
         templates: prev.templates.filter((t) => !idSet.has(t.id)),
       }));
+      void pruneOrphanLocalImages(nextTemplates);
       if (selectedTemplateId && idSet.has(selectedTemplateId)) {
         setSelectedTemplateId(null);
         setMobilePane('list');
@@ -1558,6 +1583,10 @@ export default function App() {
       const firstTplId =
         parsed.templates.find((t) => t.tabId === firstTabId)?.id ?? null;
 
+      if (parsed.images) {
+        void restoreBackupImages(parsed.images);
+      }
+
       setWorkspace((prev) => ({
         ...prev,
         tabs: parsed.tabs,
@@ -1573,13 +1602,24 @@ export default function App() {
       setSelectedTemplateId(firstTplId);
       setSearchQuery('');
       bumpExternalSyncVersion();
-      pushToast('Workspace restored from backup', 'success');
+      const restoredImgCount = parsed.images ? Object.keys(parsed.images).length : 0;
+      pushToast(
+        'Workspace restored from backup',
+        'success',
+        restoredImgCount > 0
+          ? `Restored ${restoredImgCount} bundled ${restoredImgCount === 1 ? 'screenshot' : 'screenshots'}.`
+          : undefined
+      );
     },
     [pushToast, bumpExternalSyncVersion]
   );
 
   const handleImportMerge = useCallback(
     (parsed: ParsedBackupResult) => {
+      if (parsed.images) {
+        void restoreBackupImages(parsed.images);
+      }
+
       const tabIdMap = new Map<string, string>();
       const catIdMap = new Map<string, string>();
 
@@ -1623,9 +1663,13 @@ export default function App() {
         activeCategoryId: 'all',
         activeTag: null,
       }));
+      const restoredImgCount = parsed.images ? Object.keys(parsed.images).length : 0;
       pushToast(
         `Merged ${newTabs.length} tab(s) & ${newTemplates.length} template(s)`,
-        'success'
+        'success',
+        restoredImgCount > 0
+          ? `Included ${restoredImgCount} bundled ${restoredImgCount === 1 ? 'screenshot' : 'screenshots'}.`
+          : undefined
       );
     },
     [workspace.tabs.length, pushToast, markLocalTemplateMutation]
@@ -1880,6 +1924,7 @@ export default function App() {
             onEditorFocus={handleEditorFocus}
             onEditorBlur={handleEndEditBurst}
             onBackToListMobile={() => setMobilePane('list')}
+            onNotifyToast={handleMediaToast}
             externalSyncVersion={externalSyncVersion}
           />
         </div>
@@ -1891,6 +1936,7 @@ export default function App() {
           template={quickFillTarget.template}
           requestedFormat={quickFillTarget.format}
           onClose={() => setQuickFillTarget(null)}
+          onNotifyToast={handleMediaToast}
           onConfirmCopy={(filledContent, format) => {
             const target = quickFillTarget.template;
             setQuickFillTarget(null);

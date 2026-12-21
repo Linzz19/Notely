@@ -201,7 +201,7 @@ export const GuideModal: React.FC<GuideModalProps> = ({ onClose }) => {
                   Copy Formatted (Default)
                 </div>
                 <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Copies both rich HTML and plain-text fallback simultaneously. Pasting into <strong>Outlook, Gmail, Microsoft Teams, Slack, Zendesk, or Notion</strong> keeps bold, italic, headings, numbered/bullet lists, links, and line breaks intact.
+                  Copies both rich HTML and plain-text fallback simultaneously. Pasting into <strong>Outlook, Gmail, Microsoft Teams, Slack, Zendesk, or Notion</strong> keeps bold, italic, underline, headings, numbered/bullet lists, links, inline screenshots, and line breaks intact. Hover any screenshot in Preview to use <strong>Copy Image</strong> directly.
                 </p>
               </div>
 
@@ -228,9 +228,9 @@ export const GuideModal: React.FC<GuideModalProps> = ({ onClose }) => {
       },
       {
         id: 'editor-toolbar',
-        title: 'Editor Modes & Toolbar',
-        summary: 'Switch between Preview, Split, and Edit modes with quick formatting.',
-        keywords: 'preview split edit toolbar bold italic heading link list code quote',
+        title: 'Editor, Underline & Screenshots',
+        summary: 'Preview/Split/Edit modes, Underline (Ctrl+U), and inline screenshots.',
+        keywords: 'preview split edit toolbar bold italic underline ctrl u screenshot image paste drag drop upload url copy image zoom heading link list code quote',
         icon: <Pencil className="w-4 h-4" />,
         content: (
           <div className="space-y-4">
@@ -245,7 +245,10 @@ export const GuideModal: React.FC<GuideModalProps> = ({ onClose }) => {
 
             <div className="p-3.5 rounded-md bg-[var(--surface-subtle)] border border-[var(--surface-border)] space-y-2 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
               <div>
-                <strong>Formatting Toolbar:</strong> Highlight text and click <strong>H2</strong>, <strong>H3</strong>, <strong>Bold</strong>, <strong>Italic</strong>, <strong>Link</strong>, <strong>Bullet List</strong>, <strong>Numbered List</strong>, <strong>Quote</strong>, or <strong>Inline Code</strong> to insert Markdown syntax automatically.
+                <strong>Formatting Toolbar &amp; Underline:</strong> Highlight text and click <strong>H2</strong>, <strong>H3</strong>, <strong>Bold</strong> (<kbd className="font-mono text-[11px]">Ctrl+B</kbd>), <strong>Italic</strong> (<kbd className="font-mono text-[11px]">Ctrl+I</kbd>), <strong>Underline</strong> (<kbd className="font-mono text-[11px]">Ctrl+U</kbd>), <strong>Link</strong>, <strong>Bullet List</strong>, <strong>Numbered List</strong>, <strong>Quote</strong>, or <strong>Inline Code</strong>.
+              </div>
+              <div>
+                <strong>Inline Screenshots &amp; Images:</strong> Paste screenshots directly from your clipboard with <kbd className="font-mono text-[11px] px-1 py-0.5 rounded bg-[var(--surface-frame)] border border-[var(--surface-border)]">Ctrl+V</kbd>, drag &amp; drop image files into the editor, or click <strong>Image</strong> in the toolbar to upload a file or insert an external <code className="font-mono">https://</code> URL. Hover any rendered screenshot to click <strong>Copy Image</strong> or click it to zoom full screen.
               </div>
               <div>
                 <strong>Category &amp; Tags:</strong> Assign a template to any category (or click <strong>+</strong> beside the dropdown to create a new category on the spot) and press <kbd className="font-mono text-[11px] px-1 py-0.5 rounded bg-[var(--surface-frame)] border border-[var(--surface-border)]">Enter</kbd> or comma to attach searchable tags.
@@ -316,10 +319,10 @@ export const GuideModal: React.FC<GuideModalProps> = ({ onClose }) => {
                 <strong className="text-slate-900 dark:text-slate-100">Google Sign-In &amp; Auto-Sync:</strong> Every signed-in user gets a private cloud workspace isolated to their account. Changes sync automatically in the background and merge safely when signing in on a new computer.
               </div>
               <div className="p-3 rounded-md border border-[var(--surface-border)]">
-                <strong className="text-slate-900 dark:text-slate-100">Export JSON:</strong> Click <strong>Backup</strong> in the top bar and select <strong>Export JSON</strong> to save a timestamped snapshot of your entire workspace via File Explorer.
+                <strong className="text-slate-900 dark:text-slate-100">Export JSON (Includes Screenshots):</strong> Click <strong>Backup</strong> in the top bar and select <strong>Export JSON</strong> to save a portable snapshot of your tabs, categories, templates, and pasted/uploaded screenshots. External <code className="font-mono">https://</code> image URLs also sync automatically via Google Cloud Sync.
               </div>
               <div className="p-3 rounded-md border border-[var(--surface-border)]">
-                <strong className="text-slate-900 dark:text-slate-100">Merge vs. Replace Import:</strong> When importing a <code className="font-mono">.json</code> backup file, choose <strong>Merge Into Workspace</strong> to add its tabs alongside your existing ones, or <strong>Replace Existing</strong> to restore the exact snapshot.
+                <strong className="text-slate-900 dark:text-slate-100">Merge vs. Replace Import:</strong> When importing a <code className="font-mono">.json</code> backup file, choose <strong>Merge Into Workspace</strong> to add its tabs and screenshots alongside your existing ones, or <strong>Replace Existing</strong> to restore the exact snapshot.
               </div>
             </div>
           </div>

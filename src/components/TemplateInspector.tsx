@@ -11,6 +11,7 @@ import {
   Heading2,
   Heading3,
   History,
+  ImagePlus,
   Italic,
   Lightbulb,
   Link2,
@@ -20,6 +21,8 @@ import {
   Plus,
   Quote,
   Trash2,
+  Underline,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -28,7 +31,8 @@ import {
   SnippetTemplate,
   TemplateCategory,
 } from '../types/workspace';
-import { extractVariables, markdownToHtml } from '../utils/templateEngine';
+import { saveLocalImage } from '../utils/mediaStore';
+import { extractVariables } from '../utils/templateEngine';
 import {
   generateTemplateSuggestions,
   isUntitled,
@@ -36,6 +40,7 @@ import {
   TemplateSuggestionResult,
 } from '../utils/templateSuggestions';
 import { GhostTagInput } from './GhostTagInput';
+import { RenderedTemplateView } from './RenderedTemplateView';
 import { SuggestionStrip } from './SuggestionStrip';
 
 interface TemplateInspectorProps {
@@ -62,6 +67,7 @@ interface TemplateInspectorProps {
   onEditorFocus?: (templateId: string) => void;
   onEditorBlur: () => void;
   onBackToListMobile: () => void;
+  onNotifyToast?: (message: string, tone?: 'default' | 'error') => void;
   externalSyncVersion?: number;
 }
 
@@ -86,6 +92,7 @@ export const TemplateInspector: React.FC<TemplateInspectorProps> = ({
   onEditorFocus,
   onEditorBlur,
   onBackToListMobile,
+  onNotifyToast,
   externalSyncVersion = 0,
 }) => {
   const [tagInput, setTagInput] = useState('');
@@ -97,13 +104,23 @@ export const TemplateInspector: React.FC<TemplateInspectorProps> = ({
   const [titleVariantIndex, setTitleVariantIndex] = useState(0);
   const [draftContent, setDraftContent] = useState(() => template?.content ?? '');
   const [draftTitle, setDraftTitle] = useState(() => template?.title ?? '');
+  const [isImagePopoverOpen, setIsImagePopoverOpen] = useState(false);
+  const [imageUrlInput, setImageUrlInput] = useState('');
+  const [imageCaptionInput, setImageCaptionInput] = useState('');
+  const [imageUrlError, setImageUrlError] = useState<string | null>(null);
+  const [isDraggingImage, setIsDraggingImage] = useState(false);
+  const [isSavingImage, setIsSavingImage] = useState(false);
+
   const lastSuggestedContentRef = useRef<string | null>(null);
   const prevTemplateIdRef = useRef<string | null>(null);
   const prevShowEditorRef = useRef<boolean>(false);
   const prevExternalSyncVersionRef = useRef<number>(externalSyncVersion);
+  const dragDepthRef = useRef<number>(0);
 
   const titleInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const imageFileInputRef = useRef<HTMLInputElement>(null);
+  const imagePopoverRef = useRef<HTMLDivElement>(null);
 
   const showEditor = viewMode === 'edit' || viewMode === 'split';
   const showPreview = viewMode === 'preview' || viewMode === 'split';
@@ -115,8 +132,37 @@ export const TemplateInspector: React.FC<TemplateInspectorProps> = ({
     setInlineCatName('');
     setSuggestionResult(null);
     setTitleVariantIndex(0);
+    setIsImagePopoverOpen(false);
+    setImageUrlInput('');
+    setImageCaptionInput('');
+    setImageUrlError(null);
+    setIsDraggingImage(false);
+    dragDepthRef.current = 0;
     lastSuggestedContentRef.current = null;
   }, [template?.id, tabName]);
+
+  useEffect(() => {
+    if (!isImagePopoverOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        imagePopoverRef.current &&
+        !imagePopoverRef.current.contains(e.target as Node)
+      ) {
+        setIsImagePopoverOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsImagePopoverOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [isImagePopoverOpen]);
 
   // Keep DOM-owned inputs in sync ONLY on template switch, editor mount, or
   // explicit external updates (Version History restore, backup import, remote
@@ -164,14 +210,6 @@ export const TemplateInspector: React.FC<TemplateInspectorProps> = ({
 
   const detectedVariables = useMemo(
     () => (template ? extractVariables(draftContent) : []),
-    [template?.id, draftContent]
-  );
-
-  const renderedPreviewHtml = useMemo(
-    () =>
-      template
-        ? markdownToHtml(draftContent, { highlightVariables: true })
-        : '',
     [template?.id, draftContent]
   );
 
@@ -223,6 +261,51 @@ export const TemplateInspector: React.FC<TemplateInspectorProps> = ({
     const start = el.selectionStart;
     const end = el.selectionEnd;
     const current = el.value;
+    const hasSelection = end > start;
+
+    // Smart toggle-off when clicking Bold / Italic / Underline / Code again on already-wrapped text
+    const isToggleable =
+      hasSelection &&
+      suffix.length > 0 &&
+      (prefix === '**' || prefix === '*' || prefix === '<u>' || prefix === '`');
+
+    if (isToggleable) {
+      let isWrappedOutside =
+        start >= prefix.length &&
+        current.slice(start - prefix.length, start) === prefix &&
+        current.slice(end, end + suffix.length) === suffix;
+
+      // Distinguish single *italic* from **bold** so clicking Italic on **bold** wraps to ***bold italic***
+      if (isWrappedOutside && prefix === '*' && suffix === '*') {
+        let beforeStars = 0;
+        while (start - 1 - beforeStars >= 0 && current[start - 1 - beforeStars] === '*') {
+          beforeStars++;
+        }
+        let afterStars = 0;
+        while (end + afterStars < current.length && current[end + afterStars] === '*') {
+          afterStars++;
+        }
+        isWrappedOutside = beforeStars % 2 === 1 && afterStars % 2 === 1;
+      }
+
+      if (isWrappedOutside) {
+        const selectedText = current.slice(start, end);
+        const nextContent =
+          current.slice(0, start - prefix.length) +
+          selectedText +
+          current.slice(end + suffix.length);
+        el.value = nextContent;
+        setDraftContent(nextContent);
+        onUpdateTemplate(template.id, { content: nextContent });
+        el.focus();
+        el.setSelectionRange(
+          start - prefix.length,
+          start - prefix.length + selectedText.length
+        );
+        return;
+      }
+    }
+
     const selected = current.slice(start, end) || placeholder;
     const nextContent =
       current.slice(0, start) + prefix + selected + suffix + current.slice(end);
@@ -269,6 +352,124 @@ export const TemplateInspector: React.FC<TemplateInspectorProps> = ({
 
     el.focus();
     el.setSelectionRange(lineStart, lineStart + updatedBlock.length);
+  };
+
+  const insertImageMarkdownAtCursor = (markdownLines: string[]) => {
+    if (markdownLines.length === 0) return;
+    const el = textareaRef.current;
+    const joined = markdownLines.join('\n');
+
+    if (!el) {
+      const nextContent = draftContent.trim()
+        ? `${draftContent.replace(/\s+$/, '')}\n\n${joined}\n`
+        : `${joined}\n`;
+      setDraftContent(nextContent);
+      onUpdateTemplate(template.id, { content: nextContent });
+      return;
+    }
+
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? el.value.length;
+    const current = el.value;
+    const before = current.slice(0, start);
+    const after = current.slice(end);
+    const leadingBreak = before.length > 0 && !before.endsWith('\n') ? '\n' : '';
+    const trailingBreak = after.length > 0 && !after.startsWith('\n') ? '\n' : '';
+    const inserted = `${leadingBreak}${joined}${trailingBreak}`;
+    const nextContent = before + inserted + after;
+
+    el.value = nextContent;
+    setDraftContent(nextContent);
+    onUpdateTemplate(template.id, { content: nextContent });
+
+    const cursor = start + inserted.length;
+    el.focus();
+    el.setSelectionRange(cursor, cursor);
+  };
+
+  const deriveImageCaption = (file: Blob, fallback = 'Screenshot'): string => {
+    if ('name' in file && typeof (file as File).name === 'string') {
+      const base = (file as File).name
+        .replace(/\.[^.]+$/, '')
+        .replace(/[\[\]()\r\n]+/g, ' ')
+        .trim();
+      if (base && !/^image$/i.test(base)) {
+        return base.slice(0, 60);
+      }
+    }
+    return fallback;
+  };
+
+  const handleInsertImageBlobs = async (files: Blob[], isClipboardPaste = false) => {
+    const validImages = files.filter((file) => {
+      const type = (file.type || '').toLowerCase();
+      return (
+        type === 'image/png' ||
+        type === 'image/jpeg' ||
+        type === 'image/jpg' ||
+        type === 'image/webp' ||
+        type === 'image/gif'
+      );
+    });
+
+    if (validImages.length === 0) {
+      onNotifyToast?.('Only PNG, JPEG, WebP, or GIF images can be inserted.', 'error');
+      return;
+    }
+
+    setIsSavingImage(true);
+    const insertedMarkdown: string[] = [];
+    let firstError: string | null = null;
+
+    try {
+      for (const file of validImages) {
+        try {
+          const asset = await saveLocalImage(file);
+          const caption = isClipboardPaste
+            ? 'Screenshot'
+            : deriveImageCaption(file, 'Screenshot');
+          insertedMarkdown.push(`![${caption}](local-img://${asset.id})`);
+        } catch (err) {
+          if (!firstError) {
+            firstError =
+              err instanceof Error ? err.message : 'Unable to save screenshot.';
+          }
+        }
+      }
+
+      if (insertedMarkdown.length > 0) {
+        insertImageMarkdownAtCursor(insertedMarkdown);
+        onNotifyToast?.(
+          insertedMarkdown.length === 1
+            ? 'Screenshot inserted into template'
+            : `Inserted ${insertedMarkdown.length} screenshots`
+        );
+      } else if (firstError) {
+        onNotifyToast?.(firstError, 'error');
+      }
+    } finally {
+      setIsSavingImage(false);
+    }
+  };
+
+  const handleInsertImageUrlSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedUrl = imageUrlInput.trim();
+    if (!/^https?:\/\/\S+$/i.test(cleanedUrl)) {
+      setImageUrlError('Enter a valid image URL starting with https:// or http://');
+      return;
+    }
+    const cleanCaption =
+      imageCaptionInput
+        .replace(/[\[\]()\r\n]+/g, ' ')
+        .trim() || 'Screenshot';
+
+    insertImageMarkdownAtCursor([`![${cleanCaption}](${cleanedUrl})`]);
+    setImageUrlInput('');
+    setImageCaptionInput('');
+    setImageUrlError(null);
+    setIsImagePopoverOpen(false);
+    onNotifyToast?.('Image URL inserted into template');
   };
 
   const handleAddTag = (raw: string) => {
@@ -797,13 +998,18 @@ export const TemplateInspector: React.FC<TemplateInspectorProps> = ({
               <div className="h-4 w-px bg-[var(--surface-border)] mx-0.5" />
               <ToolbarButton
                 icon={<Bold className="w-3.5 h-3.5" />}
-                label="Bold"
+                label="Bold (Ctrl+B)"
                 onClick={() => insertFormatting('**', '**', 'bold text')}
               />
               <ToolbarButton
                 icon={<Italic className="w-3.5 h-3.5" />}
-                label="Italic"
+                label="Italic (Ctrl+I)"
                 onClick={() => insertFormatting('*', '*', 'italic text')}
+              />
+              <ToolbarButton
+                icon={<Underline className="w-3.5 h-3.5" />}
+                label="Underline (Ctrl+U)"
+                onClick={() => insertFormatting('<u>', '</u>', 'underlined text')}
               />
               <ToolbarButton
                 icon={<Link2 className="w-3.5 h-3.5" />}
@@ -812,6 +1018,106 @@ export const TemplateInspector: React.FC<TemplateInspectorProps> = ({
                   insertFormatting('[', '](https://example.com)', 'link label')
                 }
               />
+
+              {/* Insert Screenshot / Image Popover */}
+              <div className="relative" ref={imagePopoverRef}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImageUrlError(null);
+                    setIsImagePopoverOpen((open) => !open);
+                  }}
+                  title="Insert screenshot or image (Upload, URL, Ctrl+V paste, or Drag & Drop)"
+                  aria-label="Insert screenshot or image"
+                  aria-expanded={isImagePopoverOpen}
+                  className={`h-7 px-1.5 flex items-center gap-1 rounded text-xs font-medium transition-colors ${
+                    isImagePopoverOpen
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-white/10 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Image</span>
+                </button>
+
+                <input
+                  ref={imageFileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    const fileList = e.target.files ? Array.from(e.target.files) : [];
+                    e.target.value = '';
+                    if (fileList.length > 0) {
+                      setIsImagePopoverOpen(false);
+                      void handleInsertImageBlobs(fileList, false);
+                    }
+                  }}
+                />
+
+                {isImagePopoverOpen && (
+                  <div className="absolute left-0 top-full mt-1.5 z-40 w-72 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-elevated)] shadow-lg p-3 space-y-3">
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Add Screenshot or Image
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isSavingImage}
+                        onClick={() => imageFileInputRef.current?.click()}
+                        className="w-full h-8 px-3 rounded-md border border-[var(--surface-border)] bg-[var(--surface-subtle)] hover:bg-[var(--surface-hover)] text-xs font-medium text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{isSavingImage ? 'Saving image...' : 'Upload Image File'}</span>
+                      </button>
+                    </div>
+
+                    <div className="border-t border-[var(--surface-border)] pt-2.5">
+                      <form onSubmit={handleInsertImageUrlSubmit} className="space-y-2">
+                        <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          Or insert external URL (syncs to cloud)
+                        </div>
+                        <input
+                          type="url"
+                          value={imageUrlInput}
+                          onChange={(e) => {
+                            setImageUrlInput(e.target.value);
+                            if (imageUrlError) setImageUrlError(null);
+                          }}
+                          placeholder="https://example.com/screenshot.png"
+                          aria-label="Image URL"
+                          className="w-full h-8 px-2.5 text-xs rounded-md bg-[var(--surface-input)] border border-[var(--surface-border)] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[var(--accent)]"
+                        />
+                        <input
+                          type="text"
+                          value={imageCaptionInput}
+                          onChange={(e) => setImageCaptionInput(e.target.value)}
+                          placeholder="Caption (optional)"
+                          aria-label="Image caption"
+                          className="w-full h-8 px-2.5 text-xs rounded-md bg-[var(--surface-input)] border border-[var(--surface-border)] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[var(--accent)]"
+                        />
+                        {imageUrlError && (
+                          <p className="text-[11px] text-red-600 dark:text-red-400">
+                            {imageUrlError}
+                          </p>
+                        )}
+                        <button
+                          type="submit"
+                          className="w-full h-8 px-3 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold transition-colors"
+                        >
+                          Insert Image URL
+                        </button>
+                      </form>
+                    </div>
+
+                    <p className="text-[11px] text-slate-400 dark:text-slate-500 leading-snug">
+                      Tip: Press <kbd className="font-mono text-[10px]">Ctrl+V</kbd> or drag &amp; drop screenshots straight into the editor.
+                    </p>
+                  </div>
+                )}
+              </div>
+
               <div className="h-4 w-px bg-[var(--surface-border)] mx-0.5" />
               <ToolbarButton
                 icon={<List className="w-3.5 h-3.5" />}
@@ -862,7 +1168,57 @@ export const TemplateInspector: React.FC<TemplateInspectorProps> = ({
             </div>
 
             {/* Markdown Body Textarea (DOM-owned to prevent cursor jumps) */}
-            <div className="flex-1 min-h-0 flex flex-col">
+            <div
+              className="relative flex-1 min-h-0 flex flex-col"
+              onDragEnter={(e) => {
+                if (e.dataTransfer?.types?.includes('Files')) {
+                  e.preventDefault();
+                  dragDepthRef.current += 1;
+                  setIsDraggingImage(true);
+                }
+              }}
+              onDragOver={(e) => {
+                if (e.dataTransfer?.types?.includes('Files')) {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'copy';
+                }
+              }}
+              onDragLeave={(e) => {
+                if (e.dataTransfer?.types?.includes('Files')) {
+                  e.preventDefault();
+                  dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+                  if (dragDepthRef.current === 0) {
+                    setIsDraggingImage(false);
+                  }
+                }
+              }}
+              onDrop={(e) => {
+                const droppedFiles = e.dataTransfer?.files
+                  ? Array.from(e.dataTransfer.files)
+                  : [];
+                const imageFiles = droppedFiles.filter((f) =>
+                  f.type.toLowerCase().startsWith('image/')
+                );
+                dragDepthRef.current = 0;
+                setIsDraggingImage(false);
+                if (imageFiles.length > 0) {
+                  e.preventDefault();
+                  void handleInsertImageBlobs(imageFiles, false);
+                }
+              }}
+            >
+              {isDraggingImage && (
+                <div className="pointer-events-none absolute inset-3 z-20 rounded-lg border-2 border-dashed border-[var(--accent)] bg-[var(--surface-panel)]/90 flex flex-col items-center justify-center gap-1.5 text-center">
+                  <ImagePlus className="w-6 h-6 text-[var(--accent)]" />
+                  <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    Drop screenshot or image to insert at cursor
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    PNG, JPEG, WebP, or GIF — stored locally &amp; included in JSON backups
+                  </p>
+                </div>
+              )}
+
               <textarea
                 ref={textareaRef}
                 onFocus={() => onEditorFocus?.(template.id)}
@@ -872,25 +1228,55 @@ export const TemplateInspector: React.FC<TemplateInspectorProps> = ({
                   onUpdateTemplate(template.id, { content: nextContent });
                 }}
                 onBlur={onEditorBlur}
+                onPaste={(e) => {
+                  const items = e.clipboardData?.items
+                    ? Array.from(e.clipboardData.items)
+                    : [];
+                  const pastedImages: Blob[] = [];
+                  for (const item of items) {
+                    if (item.kind === 'file' && item.type.startsWith('image/')) {
+                      const blob = item.getAsFile();
+                      if (blob) pastedImages.push(blob);
+                    }
+                  }
+                  if (pastedImages.length > 0) {
+                    e.preventDefault();
+                    void handleInsertImageBlobs(pastedImages, true);
+                  }
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Tab') {
                     e.preventDefault();
                     insertFormatting('  ', '', '', false);
+                    return;
+                  }
+                  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+                    const lowerKey = e.key.toLowerCase();
+                    if (lowerKey === 'u') {
+                      e.preventDefault();
+                      insertFormatting('<u>', '</u>', 'underlined text');
+                    } else if (lowerKey === 'b') {
+                      e.preventDefault();
+                      insertFormatting('**', '**', 'bold text');
+                    } else if (lowerKey === 'i') {
+                      e.preventDefault();
+                      insertFormatting('*', '*', 'italic text');
+                    }
                   }
                 }}
-                placeholder="Write your email, chat, or documentation template in Markdown... Use {{customer_name}} or {{company|Acme}} for quick-fill variables."
+                placeholder="Write your email, chat, or documentation template in Markdown... Paste (Ctrl+V) or drop screenshots, or use {{customer_name}} for quick-fill variables."
                 aria-label="Template content editor"
                 className="flex-1 w-full p-4 resize-none bg-[var(--surface-panel)] text-sm leading-relaxed text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none font-sans"
               />
-              <div className="px-4 py-2 border-t border-[var(--surface-border)] text-[11px] text-slate-400 dark:text-slate-500 flex items-center justify-between">
-                <span>
-                  Supports Markdown formatting &amp;{' '}
+              <div className="px-4 py-2 border-t border-[var(--surface-border)] text-[11px] text-slate-400 dark:text-slate-500 flex items-center justify-between gap-3">
+                <span className="truncate">
+                  Supports Markdown, <kbd className="font-mono text-slate-600 dark:text-slate-300">Ctrl+U</kbd> underline,{' '}
                   <code className="font-mono text-slate-600 dark:text-slate-300">
-                    {'{{variable|default}}'}
-                  </code>{' '}
-                  placeholders
+                    {'{{var|default}}'}
+                  </code>
+                  , &amp; <kbd className="font-mono text-slate-600 dark:text-slate-300">Ctrl+V</kbd> / drop screenshots
                 </span>
-                <span className="font-mono tabular-nums">
+                <span className="font-mono tabular-nums shrink-0">
                   {draftContent.length} chars
                 </span>
               </div>
@@ -956,9 +1342,10 @@ export const TemplateInspector: React.FC<TemplateInspectorProps> = ({
 
               {/* Rendered Rich Output */}
               {draftContent.trim() ? (
-                <div
-                  className="template-prose text-slate-800 dark:text-slate-200"
-                  dangerouslySetInnerHTML={{ __html: renderedPreviewHtml }}
+                <RenderedTemplateView
+                  content={draftContent}
+                  highlightVariables
+                  onNotifyToast={onNotifyToast}
                 />
               ) : (
                 <p className="text-sm text-slate-400 dark:text-slate-500 italic">

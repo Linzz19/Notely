@@ -3,15 +3,16 @@ import { Copy, X } from 'lucide-react';
 import { CopyFormat, SnippetTemplate } from '../types/workspace';
 import {
   extractVariables,
-  markdownToHtml,
   substituteVariables,
 } from '../utils/templateEngine';
+import { RenderedTemplateView } from './RenderedTemplateView';
 
 interface QuickFillModalProps {
   template: SnippetTemplate;
   requestedFormat: CopyFormat;
   onClose: () => void;
   onConfirmCopy: (filledContent: string, format: CopyFormat) => void;
+  onNotifyToast?: (message: string, tone?: 'default' | 'error') => void;
 }
 
 export const QuickFillModal: React.FC<QuickFillModalProps> = ({
@@ -19,6 +20,7 @@ export const QuickFillModal: React.FC<QuickFillModalProps> = ({
   requestedFormat,
   onClose,
   onConfirmCopy,
+  onNotifyToast,
 }) => {
   const variables = useMemo(
     () => extractVariables(template.content),
@@ -54,11 +56,6 @@ export const QuickFillModal: React.FC<QuickFillModalProps> = ({
   const substitutedContent = useMemo(
     () => substituteVariables(template.content, values, true),
     [template.content, values]
-  );
-
-  const previewHtml = useMemo(
-    () => markdownToHtml(substitutedContent, { highlightVariables: true }),
-    [substitutedContent]
   );
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -138,9 +135,10 @@ export const QuickFillModal: React.FC<QuickFillModalProps> = ({
               <div className="text-[11px] font-semibold text-slate-400 dark:text-slate-500 mb-3">
                 Live Output Preview
               </div>
-              <div
-                className="template-prose text-slate-800 dark:text-slate-200"
-                dangerouslySetInnerHTML={{ __html: previewHtml }}
+              <RenderedTemplateView
+                content={substitutedContent}
+                highlightVariables
+                onNotifyToast={onNotifyToast}
               />
             </div>
           </div>

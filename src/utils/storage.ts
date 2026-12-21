@@ -7,6 +7,12 @@ import {
   WorkspaceData,
   WorkspaceTab,
 } from '../types/workspace';
+import {
+  BackupImageEntry,
+  collectReferencedBackupImages,
+  isSafeImageDataUrl,
+  isSafeLocalImageId,
+} from './mediaStore';
 import { normalizeAccentColor, normalizeThemePreset } from './theme';
 
 const STORAGE_KEY = 'notely_workspace_v1';
@@ -92,10 +98,14 @@ export interface BackupPayload {
   theme?: ThemeMode;
   themePreset?: ThemePreset;
   accentColor?: string;
+  images?: Record<string, BackupImageEntry>;
 }
 
-export function buildBackupPayload(data: WorkspaceData): BackupPayload {
-  return {
+export function buildBackupPayload(
+  data: WorkspaceData,
+  images?: Record<string, BackupImageEntry>
+): BackupPayload {
+  const payload: BackupPayload = {
     exportedAt: new Date().toISOString(),
     app: 'Notely',
     version: data.version,
@@ -106,10 +116,15 @@ export function buildBackupPayload(data: WorkspaceData): BackupPayload {
     themePreset: data.themePreset,
     accentColor: data.accentColor,
   };
+  if (images && Object.keys(images).length > 0) {
+    payload.images = images;
+  }
+  return payload;
 }
 
 export async function downloadWorkspaceBackup(data: WorkspaceData): Promise<boolean> {
-  const payload = buildBackupPayload(data);
+  const images = await collectReferencedBackupImages(data.templates);
+  const payload = buildBackupPayload(data, images);
   const jsonString = JSON.stringify(payload, null, 2);
   const dateStamp = new Date().toISOString().slice(0, 10);
   const filename = `notely-backup-${dateStamp}.json`;
@@ -140,6 +155,7 @@ export interface ParsedBackupResult {
   theme?: ThemeMode;
   themePreset?: ThemePreset;
   accentColor?: string;
+  images?: Record<string, BackupImageEntry>;
 }
 
 export function parseBackupJson(rawText: string): ParsedBackupResult {
@@ -254,5 +270,31 @@ export function parseBackupJson(rawText: string): ParsedBackupResult {
       ? normalizeAccentColor(obj.accentColor)
       : undefined;
 
-  return { tabs, categories, templates, theme, themePreset, accentColor };
+  let images: Record<string, BackupImageEntry> | undefined;
+  if (obj.images && typeof obj.images === 'object' && !Array.isArray(obj.images)) {
+    const sanitizedImages: Record<string, BackupImageEntry> = {};
+    for (const [imgId, rawEntry] of Object.entries(
+      obj.images as Record<string, unknown>
+    )) {
+      if (!isSafeLocalImageId(imgId) || !rawEntry || typeof rawEntry !== 'object') {
+        continue;
+      }
+      const entryObj = rawEntry as Record<string, unknown>;
+      if (
+        typeof entryObj.dataUrl === 'string' &&
+        isSafeImageDataUrl(entryObj.dataUrl)
+      ) {
+        sanitizedImages[imgId] = {
+          mimeType:
+            typeof entryObj.mimeType === 'string' ? entryObj.mimeType : 'image/png',
+          dataUrl: entryObj.dataUrl,
+        };
+      }
+    }
+    if (Object.keys(sanitizedImages).length > 0) {
+      images = sanitizedImages;
+    }
+  }
+
+  return { tabs, categories, templates, theme, themePreset, accentColor, images };
 }

@@ -34,6 +34,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
     null
   );
   const [confirmReset, setConfirmReset] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
   const [desktopDataPath, setDesktopDataPath] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isElectron = Boolean(window.fluentDesktop?.isElectron);
@@ -159,16 +160,24 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                 Export Workspace Backup
               </h3>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Save all tabs, categories, tags, templates, and theme preferences as a portable JSON file.
+                Save all tabs, categories, tags, templates, pasted screenshots, and theme preferences as a portable JSON file.
               </p>
             </div>
             <button
               type="button"
-              onClick={() => void downloadWorkspaceBackup(workspace)}
-              className="flex items-center gap-1.5 h-9 px-3.5 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+              disabled={isExporting}
+              onClick={async () => {
+                setIsExporting(true);
+                try {
+                  await downloadWorkspaceBackup(workspace);
+                } finally {
+                  setIsExporting(false);
+                }
+              }}
+              className="flex items-center gap-1.5 h-9 px-3.5 rounded-md bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Export JSON</span>
+              <span>{isExporting ? 'Exporting...' : 'Export JSON'}</span>
             </button>
           </div>
 
@@ -215,10 +224,22 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                   <span className="font-semibold">
                     {parsedPreview.categories.length} categories
                   </span>
-                  , and{' '}
+                  ,{' '}
                   <span className="font-semibold">
                     {parsedPreview.templates.length} templates
                   </span>
+                  {parsedPreview.images &&
+                  Object.keys(parsedPreview.images).length > 0 ? (
+                    <>
+                      , and{' '}
+                      <span className="font-semibold">
+                        {Object.keys(parsedPreview.images).length}{' '}
+                        {Object.keys(parsedPreview.images).length === 1
+                          ? 'screenshot'
+                          : 'screenshots'}
+                      </span>
+                    </>
+                  ) : null}
                   .
                 </p>
                 <div className="flex items-center gap-2">

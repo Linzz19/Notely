@@ -67,6 +67,12 @@ export interface DesktopGoogleAuthResult {
   message?: string;
 }
 
+export interface DesktopMediaAsset {
+  id: string;
+  mimeType: string;
+  dataUrl: string;
+}
+
 export interface FluentDesktopBridge {
   isElectron: boolean;
   platform: string;
@@ -76,6 +82,11 @@ export interface FluentDesktopBridge {
   getWorkspacePath: () => Promise<string>;
   openDataFolder: () => Promise<string>;
   writeClipboard: (payload: DesktopClipboardPayload) => Promise<boolean>;
+  writeClipboardImage?: (dataUrl: string) => Promise<boolean>;
+  saveMediaImage?: (id: string, mimeType: string, dataUrl: string) => Promise<boolean>;
+  loadMediaImage?: (id: string) => Promise<DesktopMediaAsset | null>;
+  loadAllMediaImages?: () => Promise<Record<string, DesktopMediaAsset>>;
+  deleteMediaImage?: (id: string) => Promise<boolean>;
   syncTheme: (theme: 'light' | 'dark' | DesktopThemePayload) => Promise<void>;
   getDesktopPreferences: () => Promise<DesktopPreferences>;
   setDesktopPreferences: (

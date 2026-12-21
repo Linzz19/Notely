@@ -241,6 +241,17 @@
   margin-bottom: 0.35rem;
 }
 
+.template-prose h4,
+.template-prose h5,
+.template-prose h6 {
+  font-family: var(--font-display);
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.4;
+  margin-top: 0.65rem;
+  margin-bottom: 0.3rem;
+}
+
 .template-prose > *:first-child {
   margin-top: 0;
 }
@@ -320,6 +331,37 @@
   border: 0;
   border-top: 1px solid var(--surface-border);
   margin: 1rem 0;
+}
+
+.template-prose u {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1.5px;
+}
+
+.template-prose .notely-inline-img {
+  max-width: 100%;
+  max-height: 420px;
+  width: auto;
+  height: auto;
+  border-radius: 6px;
+  border: 1px solid var(--surface-border);
+  margin: 0.65rem 0;
+  cursor: zoom-in;
+}
+
+.template-prose .notely-img-missing-inline {
+  display: inline-block;
+  font-size: 0.8125rem;
+  color: #64748b;
+  background-color: var(--surface-subtle);
+  border: 1px dashed var(--surface-border-strong);
+  border-radius: 5px;
+  padding: 0.15rem 0.5rem;
+}
+
+.dark .template-prose .notely-img-missing-inline {
+  color: #94a3b8;
 }
 
 .template-prose .var-token {
