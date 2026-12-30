@@ -97,11 +97,35 @@ export default function App() {
     useState<CopyFormat | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const isDesktopApp = Boolean(window.fluentDesktop?.isElectron);
-  const [desktopPrefs, setDesktopPrefs] = useState<DesktopPreferences>({
-    closeBehavior: 'tray',
-    openAtLogin: false,
-    canConfigureStartup: false,
-    isPortable: false,
+  const [desktopPrefs, setDesktopPrefs] = useState<DesktopPreferences>(() => {
+    if (!isDesktopApp) {
+      try {
+        const raw = localStorage.getItem('notely_desktop_prefs_v1');
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<DesktopPreferences>;
+          return {
+            closeBehavior: parsed.closeBehavior === 'exit' ? 'exit' : 'tray',
+            openAtLogin: typeof parsed.openAtLogin === 'boolean' ? parsed.openAtLogin : true,
+            canConfigureStartup: true,
+            isPortable: false,
+          };
+        }
+      } catch {
+        // Ignore storage read failure
+      }
+      return {
+        closeBehavior: 'tray',
+        openAtLogin: true,
+        canConfigureStartup: true,
+        isPortable: false,
+      };
+    }
+    return {
+      closeBehavior: 'tray',
+      openAtLogin: true,
+      canConfigureStartup: false,
+      isPortable: false,
+    };
   });
   const [updateState, setUpdateState] = useState<AppUpdateState>(() => ({
     status: 'unsupported',
@@ -234,6 +258,14 @@ export default function App() {
       });
     }
 
+    const unsubscribePrefs = bridge.onDesktopPreferencesChanged
+      ? bridge.onDesktopPreferencesChanged((nextPrefs) => {
+          if (!cancelled && nextPrefs) {
+            setDesktopPrefs(nextPrefs);
+          }
+        })
+      : undefined;
+
     const unsubscribe = bridge.onUpdateStatus
       ? bridge.onUpdateStatus((nextState) => {
           if (!cancelled && nextState) {
@@ -244,6 +276,7 @@ export default function App() {
 
     return () => {
       cancelled = true;
+      unsubscribePrefs?.();
       unsubscribe?.();
     };
   }, []);
@@ -1712,26 +1745,60 @@ export default function App() {
 
   const handleUpdateDesktopPrefs = useCallback(
     (patch: DesktopPreferencesPatch) => {
+      const notifyPrefChange = (isPreviewOnly: boolean) => {
+        const detail = isPreviewOnly
+          ? 'Applies automatically when running the Windows .exe app.'
+          : undefined;
+        if (patch.closeBehavior !== undefined) {
+          pushToast(
+            patch.closeBehavior === 'tray'
+              ? 'Close button (×) set to Minimize to Tray'
+              : 'Close button (×) set to Close App',
+            'info',
+            detail
+          );
+        } else if (patch.openAtLogin !== undefined) {
+          pushToast(
+            patch.openAtLogin
+              ? 'Auto-startup enabled — Notely will launch when PC boots'
+              : 'Disabled auto-startup when PC boots',
+            'info',
+            detail
+          );
+        }
+      };
+
       const bridge = window.fluentDesktop;
-      if (!bridge?.setDesktopPreferences) return;
+      if (!bridge?.setDesktopPreferences) {
+        setDesktopPrefs((prev) => {
+          const next: DesktopPreferences = {
+            ...prev,
+            ...(patch.closeBehavior ? { closeBehavior: patch.closeBehavior } : {}),
+            ...(typeof patch.openAtLogin === 'boolean'
+              ? { openAtLogin: patch.openAtLogin }
+              : {}),
+          };
+          try {
+            localStorage.setItem(
+              'notely_desktop_prefs_v1',
+              JSON.stringify({
+                closeBehavior: next.closeBehavior,
+                openAtLogin: next.openAtLogin,
+              })
+            );
+          } catch {
+            // Ignore localStorage quota failure
+          }
+          return next;
+        });
+        notifyPrefChange(true);
+        return;
+      }
+
       void bridge.setDesktopPreferences(patch).then((updated) => {
         if (updated) {
           setDesktopPrefs(updated);
-          if (patch.closeBehavior !== undefined) {
-            pushToast(
-              patch.closeBehavior === 'tray'
-                ? 'Close button set to Minimize to Tray'
-                : 'Close button set to Exit App',
-              'info'
-            );
-          } else if (patch.openAtLogin !== undefined) {
-            pushToast(
-              patch.openAtLogin
-                ? 'Notely will launch at Windows startup'
-                : 'Disabled launch at Windows startup',
-              'info'
-            );
-          }
+          notifyPrefChange(false);
         }
       });
     },

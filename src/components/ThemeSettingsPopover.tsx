@@ -111,12 +111,11 @@ export function ThemeSettingsPopover({
     updateState.status === 'available' || updateState.status === 'downloaded';
 
   const handleCloseBehaviorChange = (behavior: CloseButtonBehavior) => {
-    if (!isDesktopApp) return;
     onUpdateDesktopPrefs({ closeBehavior: behavior });
   };
 
   const handleStartupToggle = () => {
-    if (!isDesktopApp || !desktopPrefs.canConfigureStartup) return;
+    if (isDesktopApp && !desktopPrefs.canConfigureStartup) return;
     onUpdateDesktopPrefs({ openAtLogin: !desktopPrefs.openAtLogin });
   };
 
@@ -175,7 +174,7 @@ export function ThemeSettingsPopover({
             }`}
           >
             <AppWindow className="w-3.5 h-3.5" />
-            <span>App</span>
+            <span>Desktop</span>
             {hasPendingUpdate && (
               <span
                 aria-label="Update available"
@@ -383,68 +382,22 @@ export function ThemeSettingsPopover({
           </div>
         ) : (
           <div className="space-y-4">
-            {/* Desktop Behavior: Close Button (X) */}
+            {/* Desktop Behavior: Launch when PC Boots */}
             <div>
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
-                When Clicking Close (×)
-              </div>
-              <div
-                className={`grid grid-cols-2 gap-1 p-1 rounded-lg bg-[var(--surface-frame)] border border-[var(--surface-border)] ${
-                  !isDesktopApp ? 'opacity-55' : ''
-                }`}
-              >
-                <button
-                  type="button"
-                  disabled={!isDesktopApp}
-                  onClick={() => handleCloseBehaviorChange('tray')}
-                  aria-pressed={desktopPrefs.closeBehavior === 'tray'}
-                  className={`h-8 rounded-md text-[12px] font-medium flex items-center justify-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed ${
-                    desktopPrefs.closeBehavior === 'tray'
-                      ? 'bg-[var(--surface-panel)] text-slate-900 dark:text-slate-100 shadow-xs border border-[var(--surface-border)]'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                  }`}
-                >
-                  <span>Minimize to Tray</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!isDesktopApp}
-                  onClick={() => handleCloseBehaviorChange('exit')}
-                  aria-pressed={desktopPrefs.closeBehavior === 'exit'}
-                  className={`h-8 rounded-md text-[12px] font-medium flex items-center justify-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed ${
-                    desktopPrefs.closeBehavior === 'exit'
-                      ? 'bg-[var(--surface-panel)] text-slate-900 dark:text-slate-100 shadow-xs border border-[var(--surface-border)]'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                  }`}
-                >
-                  <span>Exit App</span>
-                </button>
-              </div>
-              <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-                {!isDesktopApp
-                  ? 'Available when running the installed Windows desktop app.'
-                  : desktopPrefs.closeBehavior === 'tray'
-                    ? 'Keeps Notely in the system tray so Ctrl+Shift+Space reopens it instantly.'
-                    : 'Closes Notely completely and stops background tray activity.'}
-              </p>
-            </div>
-
-            {/* Desktop Behavior: Launch at Windows Startup */}
-            <div className="pt-3 border-t border-[var(--surface-border)]">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-[12px] font-medium text-slate-900 dark:text-slate-100">
-                    <Power className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
-                    <span>Launch at Startup</span>
+                  <div className="flex items-center gap-1.5 text-[12px] font-semibold text-slate-900 dark:text-slate-100">
+                    <Power className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                    <span>Start when PC Boots</span>
                   </div>
                   <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
                     {!isDesktopApp
-                      ? 'Start Notely automatically when signing in to Windows.'
-                      : desktopPrefs.isPortable
-                        ? 'Install using Notely Setup to manage Windows startup.'
-                        : desktopPrefs.canConfigureStartup
-                          ? 'Automatically open Notely when you sign in to Windows.'
-                          : 'Available in packaged Windows builds.'}
+                      ? 'Automatically launch Notely on Windows sign-in (applies in Windows .exe).'
+                      : desktopPrefs.canConfigureStartup
+                        ? desktopPrefs.openAtLogin
+                          ? 'Notely launches automatically whenever your PC starts.'
+                          : 'Off — open Notely manually when needed.'
+                        : 'Available in packaged Windows .exe builds.'}
                   </p>
                 </div>
 
@@ -452,8 +405,8 @@ export function ThemeSettingsPopover({
                   type="button"
                   role="switch"
                   aria-checked={desktopPrefs.openAtLogin}
-                  aria-label="Launch Notely at Windows startup"
-                  disabled={!isDesktopApp || !desktopPrefs.canConfigureStartup}
+                  aria-label="Start Notely automatically when PC boots"
+                  disabled={isDesktopApp && !desktopPrefs.canConfigureStartup}
                   onClick={handleStartupToggle}
                   className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-45 disabled:cursor-not-allowed ${
                     desktopPrefs.openAtLogin
@@ -470,6 +423,44 @@ export function ThemeSettingsPopover({
                   />
                 </button>
               </div>
+            </div>
+
+            {/* Desktop Behavior: Close Button (X) */}
+            <div className="pt-3 border-t border-[var(--surface-border)]">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
+                When Clicking Close (×)
+              </div>
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[var(--surface-frame)] border border-[var(--surface-border)]">
+                <button
+                  type="button"
+                  onClick={() => handleCloseBehaviorChange('tray')}
+                  aria-pressed={desktopPrefs.closeBehavior === 'tray'}
+                  className={`h-8 rounded-md text-[12px] font-medium flex items-center justify-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                    desktopPrefs.closeBehavior === 'tray'
+                      ? 'bg-[var(--surface-panel)] text-slate-900 dark:text-slate-100 shadow-xs border border-[var(--surface-border)]'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  <span>Minimize to Tray</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCloseBehaviorChange('exit')}
+                  aria-pressed={desktopPrefs.closeBehavior === 'exit'}
+                  className={`h-8 rounded-md text-[12px] font-medium flex items-center justify-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                    desktopPrefs.closeBehavior === 'exit'
+                      ? 'bg-[var(--surface-panel)] text-slate-900 dark:text-slate-100 shadow-xs border border-[var(--surface-border)]'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  <span>Close App</span>
+                </button>
+              </div>
+              <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                {desktopPrefs.closeBehavior === 'tray'
+                  ? 'Hides Notely to the Windows system tray so Ctrl+Shift+Space reopens it instantly.'
+                  : 'Closes Notely completely and stops background tray activity.'}
+              </p>
             </div>
 
             {/* App Updates Section */}

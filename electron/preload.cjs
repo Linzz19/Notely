@@ -21,6 +21,13 @@ contextBridge.exposeInMainWorld('fluentDesktop', {
 
   getDesktopPreferences: () => ipcRenderer.invoke('desktop:getPreferences'),
   setDesktopPreferences: (patch) => ipcRenderer.invoke('desktop:setPreferences', patch),
+  onDesktopPreferencesChanged: (callback) => {
+    const listener = (_event, prefs) => callback(prefs);
+    ipcRenderer.on('desktop:prefsChanged', listener);
+    return () => {
+      ipcRenderer.removeListener('desktop:prefsChanged', listener);
+    };
+  },
 
   getUpdateState: () => ipcRenderer.invoke('updater:getState'),
   checkForUpdates: () => ipcRenderer.invoke('updater:check'),

@@ -92,6 +92,9 @@ export interface FluentDesktopBridge {
   setDesktopPreferences: (
     patch: DesktopPreferencesPatch
   ) => Promise<DesktopPreferences>;
+  onDesktopPreferencesChanged?: (
+    callback: (prefs: DesktopPreferences) => void
+  ) => () => void;
   getUpdateState: () => Promise<AppUpdateState>;
   checkForUpdates: () => Promise<AppUpdateState>;
   downloadUpdate: () => Promise<AppUpdateState>;

@@ -454,7 +454,7 @@ const isPortableBuild = Boolean(process.env.PORTABLE_EXECUTABLE_DIR);
 
 const DEFAULT_DESKTOP_PREFS = {
   closeBehavior: 'tray', // 'tray' | 'exit'
-  openAtLogin: false,
+  openAtLogin: true, // Auto-start when PC boots by default (user-toggleable)
 };
 
 let desktopPrefs = { ...DEFAULT_DESKTOP_PREFS };
@@ -498,12 +498,17 @@ function getDesktopPrefsPath() {
 }
 
 function getIconPath() {
-  const packagedIcon = path.join(process.resourcesPath || '', 'electron', 'icon.png');
-  if (app.isPackaged && fs.existsSync(packagedIcon)) {
-    return packagedIcon;
-  }
-  const localIcon = path.join(__dirname, 'icon.png');
-  return fs.existsSync(localIcon) ? localIcon : undefined;
+  const candidates = [
+    ...(app.isPackaged
+      ? [
+          path.join(process.resourcesPath || '', 'electron', 'icon.png'),
+          path.join(process.resourcesPath || '', 'electron', 'icon.ico'),
+        ]
+      : []),
+    path.join(__dirname, 'icon.png'),
+    path.join(__dirname, 'icon.ico'),
+  ];
+  return candidates.find((candidate) => fs.existsSync(candidate));
 }
 
 function atomicWriteJson(filePath, dataString) {
@@ -567,8 +572,56 @@ function decodeWorkspaceFromDisk(rawString) {
   return rawString;
 }
 
+function getStartupExecutablePath() {
+  if (isPortableBuild && process.env.PORTABLE_EXECUTABLE_FILE) {
+    return process.env.PORTABLE_EXECUTABLE_FILE;
+  }
+  return process.execPath;
+}
+
 function canConfigureStartup() {
-  return Boolean(app.isPackaged && !isPortableBuild && (process.platform === 'win32' || process.platform === 'darwin'));
+  if (!app.isPackaged) return false;
+  if (process.platform !== 'win32' && process.platform !== 'darwin') return false;
+  if (isPortableBuild && !process.env.PORTABLE_EXECUTABLE_FILE) return false;
+  return true;
+}
+
+function readOsOpenAtLogin() {
+  if (!canConfigureStartup()) return null;
+  try {
+    const osSettings =
+      process.platform === 'win32'
+        ? app.getLoginItemSettings({
+            path: getStartupExecutablePath(),
+            args: [],
+          })
+        : app.getLoginItemSettings();
+    return typeof osSettings.openAtLogin === 'boolean'
+      ? osSettings.openAtLogin
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function syncOsLoginItem(openAtLogin) {
+  if (!canConfigureStartup()) return false;
+  try {
+    if (process.platform === 'win32') {
+      app.setLoginItemSettings({
+        openAtLogin: Boolean(openAtLogin),
+        path: getStartupExecutablePath(),
+        args: [],
+      });
+    } else {
+      app.setLoginItemSettings({
+        openAtLogin: Boolean(openAtLogin),
+      });
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function loadDesktopPrefs() {
@@ -581,16 +634,22 @@ function loadDesktopPrefs() {
   }
 
   const closeBehavior = saved.closeBehavior === 'exit' ? 'exit' : 'tray';
-  let openAtLogin = Boolean(saved.openAtLogin);
+  const hasSavedStartupPref = typeof saved.openAtLogin === 'boolean';
+  let openAtLogin = hasSavedStartupPref
+    ? saved.openAtLogin
+    : DEFAULT_DESKTOP_PREFS.openAtLogin;
 
   if (canConfigureStartup()) {
-    try {
-      const osSettings = app.getLoginItemSettings();
-      if (typeof osSettings.openAtLogin === 'boolean') {
-        openAtLogin = osSettings.openAtLogin;
+    if (!hasSavedStartupPref) {
+      // First run on Windows: register auto-startup on PC boot by default and persist
+      syncOsLoginItem(openAtLogin);
+      saveDesktopPrefs({ closeBehavior, openAtLogin });
+    } else {
+      // Respect OS startup state (e.g., if user toggled Notely in Windows Task Manager)
+      const osOpenAtLogin = readOsOpenAtLogin();
+      if (typeof osOpenAtLogin === 'boolean') {
+        openAtLogin = osOpenAtLogin;
       }
-    } catch {
-      // Fall back to saved preference
     }
   }
 
@@ -615,6 +674,18 @@ function getDesktopPrefsPayload() {
   };
 }
 
+function broadcastDesktopPrefs() {
+  const payload = getDesktopPrefsPayload();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      mainWindow.webContents.send('desktop:prefsChanged', payload);
+    } catch {
+      // Ignore if renderer is tearing down
+    }
+  }
+  return payload;
+}
+
 function applyDesktopPrefsPatch(patch) {
   if (!patch || typeof patch !== 'object') {
     return getDesktopPrefsPayload();
@@ -629,20 +700,18 @@ function applyDesktopPrefsPatch(patch) {
   if (typeof patch.openAtLogin === 'boolean') {
     next.openAtLogin = patch.openAtLogin;
     if (canConfigureStartup()) {
-      try {
-        app.setLoginItemSettings({
-          openAtLogin: patch.openAtLogin,
-          path: process.execPath,
-        });
-      } catch {
-        // Ignore OS login item error
+      syncOsLoginItem(patch.openAtLogin);
+      const osOpenAtLogin = readOsOpenAtLogin();
+      if (typeof osOpenAtLogin === 'boolean') {
+        next.openAtLogin = osOpenAtLogin;
       }
     }
   }
 
   desktopPrefs = next;
   saveDesktopPrefs(desktopPrefs);
-  return getDesktopPrefsPayload();
+  updateSystemTrayMenu();
+  return broadcastDesktopPrefs();
 }
 
 function broadcastUpdateState(patch) {
@@ -991,13 +1060,8 @@ function createMainWindow() {
   }
 }
 
-function createSystemTray() {
-  const iconPath = getIconPath();
-  if (!iconPath) return;
-
-  const trayIcon = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 });
-  tray = new Tray(trayIcon);
-  tray.setToolTip('Notely — Ctrl+Shift+Space to open');
+function updateSystemTrayMenu() {
+  if (!tray || tray.isDestroyed()) return;
 
   const contextMenu = Menu.buildFromTemplate([
     {
@@ -1007,6 +1071,26 @@ function createSystemTray() {
     {
       label: 'Quick Jump (Ctrl+K)',
       click: () => showAndFocusWindow(true),
+    },
+    { type: 'separator' },
+    {
+      label: 'Start when PC Boots',
+      type: 'checkbox',
+      checked: Boolean(desktopPrefs.openAtLogin),
+      enabled: canConfigureStartup(),
+      click: (menuItem) => {
+        applyDesktopPrefsPatch({ openAtLogin: Boolean(menuItem.checked) });
+      },
+    },
+    {
+      label: 'Minimize to Tray on Close (×)',
+      type: 'checkbox',
+      checked: desktopPrefs.closeBehavior === 'tray',
+      click: (menuItem) => {
+        applyDesktopPrefsPatch({
+          closeBehavior: menuItem.checked ? 'tray' : 'exit',
+        });
+      },
     },
     { type: 'separator' },
     {
@@ -1033,6 +1117,17 @@ function createSystemTray() {
   ]);
 
   tray.setContextMenu(contextMenu);
+}
+
+function createSystemTray() {
+  const iconPath = getIconPath();
+  if (!iconPath) return;
+
+  const trayIcon = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 });
+  tray = new Tray(trayIcon);
+  tray.setToolTip('Notely — Ctrl+Shift+Space to open');
+
+  updateSystemTrayMenu();
   tray.on('click', () => {
     if (!mainWindow || mainWindow.isDestroyed()) {
       showAndFocusWindow(false);

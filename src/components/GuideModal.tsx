@@ -347,10 +347,10 @@ export const GuideModal: React.FC<GuideModalProps> = ({ onClose }) => {
 
             <div className="space-y-2 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
               <div className="p-3 rounded-md border border-[var(--surface-border)]">
-                <strong className="text-slate-900 dark:text-slate-100">Direct In-App Updates:</strong> Notely checks GitHub Releases silently on launch and lets you check anytime under <strong>Settings (⚙) &rarr; App</strong>. Download updates directly inside Notely and click <strong>Restart &amp; Install</strong> — your templates, tabs, themes, and preferences in <code className="font-mono">%APPDATA%\Notely</code> remain untouched.
+                <strong className="text-slate-900 dark:text-slate-100">Direct In-App Updates:</strong> Notely checks GitHub Releases silently on launch and lets you check anytime under <strong>Settings (⚙) &rarr; Desktop</strong>. Download updates directly inside Notely and click <strong>Restart &amp; Install</strong> — your templates, tabs, themes, and preferences in <code className="font-mono">%APPDATA%\Notely</code> remain untouched.
               </div>
               <div className="p-3 rounded-md border border-[var(--surface-border)]">
-                <strong className="text-slate-900 dark:text-slate-100">Close Button (&times;) &amp; Launch at Startup:</strong> Open <strong>Settings (⚙) &rarr; App</strong> to choose whether clicking the top-right <strong>&times;</strong> minimizes Notely to the system tray or exits the app completely, and toggle whether Notely launches automatically when you sign in to Windows.
+                <strong className="text-slate-900 dark:text-slate-100">Start when PC Boots &amp; Close Button (&times;):</strong> Open <strong>Settings (⚙) &rarr; Desktop</strong> (or right-click the Windows system tray icon) to toggle whether Notely launches automatically when your PC boots and whether clicking the top-right <strong>&times;</strong> minimizes Notely to the system tray or closes the app completely.
               </div>
               <div className="p-3 rounded-md border border-[var(--surface-border)] flex items-center justify-between gap-4">
                 <div>
